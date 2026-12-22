@@ -6,6 +6,7 @@ mod analytics;
 mod arena;
 mod atp;
 mod evolve;
+mod gui;
 mod replay;
 mod rng;
 mod roster;
@@ -234,7 +235,7 @@ fn main() {
     let base_dir = detect_hw2_dir();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        interactive_menu(&base_dir);
+        gui::run_native_gui(base_dir);
         return;
     }
 
@@ -243,7 +244,9 @@ fn main() {
         .unwrap_or(4);
 
     match args[0].as_str() {
-        "gui" => {
+        "cli" => interactive_menu(&base_dir),
+        "gui" => gui::run_native_gui(base_dir),
+        "web" => {
             let port = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(18765);
             web::run_gui(&base_dir, port, true);
         }
