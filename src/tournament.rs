@@ -114,10 +114,9 @@ pub fn run_knockout(
 ) {
     let stop = AtomicBool::new(false);
     let mut cb = |line: String| println!("{}", line);
-    run_knockout_cb(base_dir, exclude_csv, games, time_ms, workers, include_uct, include_random, false, &stop, &mut cb);
+    run_knockout_cb(base_dir, exclude_csv, games, time_ms, workers, include_uct, include_random, &stop, &mut cb);
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn run_knockout_cb(
     base_dir: &Path,
     exclude_csv: &str,
@@ -126,7 +125,6 @@ pub fn run_knockout_cb(
     workers: usize,
     include_uct: bool,
     include_random: bool,
-    trim_byes: bool,
     stop: &AtomicBool,
     cb: &mut dyn FnMut(String),
 ) {
@@ -158,33 +156,6 @@ pub fn run_knockout_cb(
     if participants.len() < 2 {
         cb("參賽 AI 不足 2 個！".into());
         return;
-    }
-
-    // 淘汰末位模式：依 ATP 滾動積分淘汰末位，淘汰數量＝第 1 輪原輪空數
-    if trim_byes && participants.len() > 2 {
-        let n = participants.len();
-        let pow2 = 1usize << (usize::BITS - (n - 1).leading_zeros());
-        if pow2 != n {
-            let target = pow2 / 2;
-            let num_matches = n - target;
-            let bye_count = n.saturating_sub(num_matches * 2);
-            if bye_count > 0 && n - bye_count >= 2 {
-                let pts_map = crate::atp::get_atp_points_map(base_dir);
-                participants.sort_by_key(|&i| {
-                    let k = crate::roster::norm_key(ROSTER[i].key);
-                    pts_map.get(&k).copied().unwrap_or(0)
-                });
-                let cut: Vec<String> = participants
-                    .drain(0..bye_count)
-                    .map(|i| {
-                        let k = crate::roster::norm_key(ROSTER[i].key);
-                        let p = pts_map.get(&k).copied().unwrap_or(0);
-                        format!("{}({}分)", ROSTER[i].key, p)
-                    })
-                    .collect();
-                cb(format!("[淘汰末位 {} 位（＝輪空數）]: {}", bye_count, cut.join(", ")));
-            }
-        }
     }
 
     let mut rng = Rng::from_entropy();

@@ -109,7 +109,6 @@ pub struct GeisterApp {
     // Task params
     ko_games: usize,
     ko_ms: u32,
-    ko_trim_byes: bool,
 
     lg_games: usize,
     lg_ms: u32,
@@ -117,7 +116,6 @@ pub struct GeisterApp {
     sw_rounds: usize,
     sw_games: usize,
     sw_ms: u32,
-    sw_trim_byes: bool,
 
     evo_ai: String,
     evo_gens: usize,
@@ -189,13 +187,11 @@ impl GeisterApp {
             excl_sw: default_excl,
             ko_games: 20,
             ko_ms: 50,
-            ko_trim_byes: false,
             lg_games: 6,
             lg_ms: 40,
             sw_rounds: 5,
             sw_games: 20,
             sw_ms: 450,
-            sw_trim_byes: false,
             evo_ai: "v15".into(),
             evo_gens: 6,
             evo_cands: 3,
@@ -711,11 +707,10 @@ impl GeisterApp {
                 ui.add(egui::DragValue::new(&mut self.ko_games).range(2..=200));
                 ui.label("時間(ms):");
                 ui.add(egui::DragValue::new(&mut self.ko_ms).range(5..=5000));
-                ui.checkbox(&mut self.ko_trim_byes, egui::RichText::new("淘汰末位（數量＝輪空數）").color(egui::Color32::from_rgb(243, 244, 246)));
                 if ui.add(egui::Button::new(egui::RichText::new("▶ 開始淘汰賽").color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
                     let bd = self.base_dir.clone();
                     let excl = Self::excl_csv(&self.excl_ko);
-                    let (games, ms, workers, trim) = (self.ko_games, self.ko_ms, self.workers, self.ko_trim_byes);
+                    let (games, ms, workers) = (self.ko_games, self.ko_ms, self.workers);
                     self.start_task(format!("隨機淘汰賽（{} 局, {}ms）", games, ms), "淘汰賽", move |st, sf| {
                         let st_l = Arc::clone(&st);
                         let mut cb = |line: String| {
@@ -725,7 +720,7 @@ impl GeisterApp {
                             }
                             s.push_log(line);
                         };
-                        run_knockout_cb(&bd, &excl, games, ms, workers, false, false, trim, &sf, &mut cb);
+                        run_knockout_cb(&bd, &excl, games, ms, workers, false, false, &sf, &mut cb);
                         if !sf.load(Ordering::SeqCst) {
                             let _ = compute_atp_json(&bd, 12, false);
                             let mut s = st.lock().unwrap();
@@ -735,12 +730,6 @@ impl GeisterApp {
                     });
                 }
             });
-            let ko_n = ROSTER.iter().filter(|e| e.key != "uct" && e.key != "random" && !self.excl_ko.contains(e.key) && self.base_dir.join(e.rel_bin).exists()).count();
-            let ko_byes = if ko_n > 2 {
-                let p2 = 1usize << (usize::BITS - (ko_n - 1).leading_zeros());
-                if p2 == ko_n { 0 } else { ko_n.saturating_sub((ko_n - p2 / 2) * 2) }
-            } else { 0 };
-            ui.label(egui::RichText::new(format!("目前 {} 位參賽 → 原輪空數：{} 位{}", ko_n, ko_byes, if self.ko_trim_byes && ko_byes > 0 { "（將依 ATP 排名淘汰末位）" } else { "" })).small().color(egui::Color32::from_rgb(184, 190, 201)));
         });
         ui.add_space(10.0);
         self.draw_logbox(ui);
@@ -1241,11 +1230,10 @@ impl GeisterApp {
                 ui.add(egui::DragValue::new(&mut self.sw_games).range(2..=100));
                 ui.label("每步時間(ms):");
                 ui.add(egui::DragValue::new(&mut self.sw_ms).range(5..=5000));
-                ui.checkbox(&mut self.sw_trim_byes, egui::RichText::new("淘汰末位（奇數不補 random）").color(egui::Color32::from_rgb(243, 244, 246)));
                 if ui.add(egui::Button::new(egui::RichText::new("▶ 開始瑞士制模擬").color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
                     let bd = self.base_dir.clone();
                     let excl = Self::excl_csv(&self.excl_sw);
-                    let (rounds, games, ms, workers, trim) = (self.sw_rounds, self.sw_games, self.sw_ms, self.workers, self.sw_trim_byes);
+                    let (rounds, games, ms, workers) = (self.sw_rounds, self.sw_games, self.sw_ms, self.workers);
                     self.start_task(format!("瑞士制正式模擬賽（{} 輪 × {} 局, {}ms）", rounds, games, ms), "淘汰賽", move |st, sf| {
                         let st_l = Arc::clone(&st);
                         let mut cb = |line: String| {
@@ -1255,7 +1243,7 @@ impl GeisterApp {
                             }
                             s.push_log(line);
                         };
-                        run_swiss_cb(&bd, &excl, rounds, games, ms, workers, trim, &sf, &mut cb);
+                        run_swiss_cb(&bd, &excl, rounds, games, ms, workers, &sf, &mut cb);
                         if !sf.load(Ordering::SeqCst) {
                             let _ = compute_atp_json(&bd, 12, false);
                             let mut s = st.lock().unwrap();
@@ -1265,13 +1253,6 @@ impl GeisterApp {
                     });
                 }
             });
-            let sw_n = ROSTER.iter().filter(|e| e.key != "uct" && e.key != "random" && !self.excl_sw.contains(e.key) && self.base_dir.join(e.rel_bin).exists()).count();
-            let sw_note = if sw_n % 2 == 1 {
-                if self.sw_trim_byes { "（奇數 → 淘汰 ATP 最低 1 位）" } else { "（奇數 → 自動補 1 隻 random）" }
-            } else {
-                "（偶數，無需補位或淘汰）"
-            };
-            ui.label(egui::RichText::new(format!("目前 {} 位參賽 {}", sw_n, sw_note)).small().color(egui::Color32::from_rgb(184, 190, 201)));
         });
         ui.add_space(10.0);
         self.draw_logbox(ui);
