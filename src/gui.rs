@@ -736,165 +736,169 @@ impl GeisterApp {
     }
 
     fn render_evolve(&mut self, ui: &mut egui::Ui) {
-        ui.heading("3. 自我進化 (Self-Evolution)");
-        ui.separator();
-        ui.horizontal_wrapped(|ui| {
-            ui.label("目標 AI:");
-            Self::draw_evo_combo(ui, "evo_ai_cb", &mut self.evo_ai);
-            ui.label("代數:");
-            ui.add(egui::DragValue::new(&mut self.evo_gens).range(1..=100));
-            ui.label("候選:");
-            ui.add(egui::DragValue::new(&mut self.evo_cands).range(1..=20));
-            ui.label("局數:");
-            ui.add(egui::DragValue::new(&mut self.evo_games).range(2..=200));
-            ui.label("時間(ms):");
-            ui.add(egui::DragValue::new(&mut self.evo_ms).range(5..=5000));
-            if ui.add(egui::Button::new("▶ 啟動自我進化").fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
-                let bd = self.base_dir.clone();
-                let key = self.evo_ai.clone();
-                let (gens, cands, games, ms, workers) = (self.evo_gens, self.evo_cands, self.evo_games, self.evo_ms, self.workers);
-                self.start_task(format!("自我進化 {}（{} 代）", key, gens), "進化", move |st, sf| {
-                    let Some(spec) = find_evolvable(&key) else { return; };
-                    let st_l = Arc::clone(&st);
-                    let mut cb = |line: String| {
-                        let mut s = st_l.lock().unwrap();
-                        if line.contains("晉升") || line.contains("完成") {
-                            s.push_event("進化", format!("{} 自我進化", spec.key), line.trim().to_string());
-                        }
-                        s.push_log(line);
-                    };
-                    run_self_evolution_cb(&bd, spec, gens, cands, games, ms, workers, &sf, &mut cb);
-                });
-            }
+        Self::draw_heading(ui, "3. 自我進化 (Self-Evolution)", Some("突變候選挑戰現任冠軍，勝出自動寫回 JSON 並重編譯"));
+        Self::card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("目標 AI:");
+                Self::draw_evo_combo(ui, "evo_ai_cb", &mut self.evo_ai);
+                ui.label("代數:");
+                ui.add(egui::DragValue::new(&mut self.evo_gens).range(1..=100));
+                ui.label("候選:");
+                ui.add(egui::DragValue::new(&mut self.evo_cands).range(1..=20));
+                ui.label("局數:");
+                ui.add(egui::DragValue::new(&mut self.evo_games).range(2..=200));
+                ui.label("時間(ms):");
+                ui.add(egui::DragValue::new(&mut self.evo_ms).range(5..=5000));
+                if ui.add(egui::Button::new(egui::RichText::new("▶ 啟動自我進化").color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
+                    let bd = self.base_dir.clone();
+                    let key = self.evo_ai.clone();
+                    let (gens, cands, games, ms, workers) = (self.evo_gens, self.evo_cands, self.evo_games, self.evo_ms, self.workers);
+                    self.start_task(format!("自我進化 {}（{} 代）", key, gens), "進化", move |st, sf| {
+                        let Some(spec) = find_evolvable(&key) else { return; };
+                        let st_l = Arc::clone(&st);
+                        let mut cb = |line: String| {
+                            let mut s = st_l.lock().unwrap();
+                            if line.contains("晉升") || line.contains("完成") {
+                                s.push_event("進化", format!("{} 自我進化", spec.key), line.trim().to_string());
+                            }
+                            s.push_log(line);
+                        };
+                        run_self_evolution_cb(&bd, spec, gens, cands, games, ms, workers, &sf, &mut cb);
+                    });
+                }
+            });
         });
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         self.draw_logbox(ui);
     }
 
     fn render_finetune(&mut self, ui: &mut egui::Ui) {
-        ui.heading("4. 微調進化 (Coordinate Ascent)");
-        ui.separator();
-        ui.horizontal_wrapped(|ui| {
-            ui.label("目標 AI:");
-            Self::draw_evo_combo(ui, "ft_ai_cb", &mut self.ft_ai);
-            ui.label("輪數:");
-            ui.add(egui::DragValue::new(&mut self.ft_rounds).range(1..=20));
-            ui.label("局數:");
-            ui.add(egui::DragValue::new(&mut self.ft_games).range(2..=200));
-            ui.label("時間(ms):");
-            ui.add(egui::DragValue::new(&mut self.ft_ms).range(5..=5000));
-            if ui.add(egui::Button::new("▶ 啟動微調進化").fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
-                let bd = self.base_dir.clone();
-                let key = self.ft_ai.clone();
-                let (rounds, games, ms, workers) = (self.ft_rounds, self.ft_games, self.ft_ms, self.workers);
-                self.start_task(format!("微調進化 {}（{} 輪）", key, rounds), "進化", move |st, sf| {
-                    let Some(spec) = find_evolvable(&key) else { return; };
-                    let st_l = Arc::clone(&st);
-                    let mut cb = |line: String| {
-                        let mut s = st_l.lock().unwrap();
-                        if line.contains("[UP]") || line.contains("完成") {
-                            s.push_event("進化", format!("{} 微調進化", spec.key), line.trim().to_string());
-                        }
-                        s.push_log(line);
-                    };
-                    run_fine_tune_cb(&bd, spec, rounds, games, ms, workers, &sf, &mut cb);
-                });
-            }
+        Self::draw_heading(ui, "4. 微調進化 (Coordinate Ascent)", Some("逐一微調單一參數 ±步幅，複驗通過才晉升"));
+        Self::card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("目標 AI:");
+                Self::draw_evo_combo(ui, "ft_ai_cb", &mut self.ft_ai);
+                ui.label("輪數:");
+                ui.add(egui::DragValue::new(&mut self.ft_rounds).range(1..=20));
+                ui.label("局數:");
+                ui.add(egui::DragValue::new(&mut self.ft_games).range(2..=200));
+                ui.label("時間(ms):");
+                ui.add(egui::DragValue::new(&mut self.ft_ms).range(5..=5000));
+                if ui.add(egui::Button::new(egui::RichText::new("▶ 啟動微調進化").color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
+                    let bd = self.base_dir.clone();
+                    let key = self.ft_ai.clone();
+                    let (rounds, games, ms, workers) = (self.ft_rounds, self.ft_games, self.ft_ms, self.workers);
+                    self.start_task(format!("微調進化 {}（{} 輪）", key, rounds), "進化", move |st, sf| {
+                        let Some(spec) = find_evolvable(&key) else { return; };
+                        let st_l = Arc::clone(&st);
+                        let mut cb = |line: String| {
+                            let mut s = st_l.lock().unwrap();
+                            if line.contains("[UP]") || line.contains("完成") {
+                                s.push_event("進化", format!("{} 微調進化", spec.key), line.trim().to_string());
+                            }
+                            s.push_log(line);
+                        };
+                        run_fine_tune_cb(&bd, spec, rounds, games, ms, workers, &sf, &mut cb);
+                    });
+                }
+            });
         });
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         self.draw_logbox(ui);
     }
 
     fn render_coevolve(&mut self, ui: &mut egui::Ui) {
-        ui.heading("5. 共同進化 (Co-Evolution)");
-        ui.separator();
-        ui.horizontal_wrapped(|ui| {
-            ui.label("AI A:");
-            Self::draw_evo_combo(ui, "co_a_cb", &mut self.co_a);
-            ui.label("AI B:");
-            Self::draw_evo_combo(ui, "co_b_cb", &mut self.co_b);
-            ui.label("輪數:");
-            ui.add(egui::DragValue::new(&mut self.co_rounds).range(1..=50));
-            ui.label("候選:");
-            ui.add(egui::DragValue::new(&mut self.co_cands).range(1..=20));
-            ui.label("局數:");
-            ui.add(egui::DragValue::new(&mut self.co_games).range(2..=200));
-            ui.label("時間(ms):");
-            ui.add(egui::DragValue::new(&mut self.co_ms).range(5..=5000));
-            if ui.add(egui::Button::new("▶ 啟動共同進化").fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
-                let bd = self.base_dir.clone();
-                let (ka, kb) = (self.co_a.clone(), self.co_b.clone());
-                let (rounds, cands, games, ms, workers) = (self.co_rounds, self.co_cands, self.co_games, self.co_ms, self.workers);
-                self.start_task(format!("共同進化 {} ↔ {}", ka, kb), "進化", move |st, sf| {
-                    let (Some(sa), Some(sb)) = (find_evolvable(&ka), find_evolvable(&kb)) else { return; };
-                    let st_l = Arc::clone(&st);
-                    let mut cb = |line: String| {
-                        let mut s = st_l.lock().unwrap();
-                        if line.contains("升級成功") || line.contains("完成") {
-                            s.push_event("進化", format!("{}↔{} 共同進化", sa.key, sb.key), line.trim().to_string());
-                        }
-                        s.push_log(line);
-                    };
-                    run_co_evolution_cb(&bd, sa, sb, rounds, cands, games, ms, workers, &sf, &mut cb);
-                });
-            }
+        Self::draw_heading(ui, "5. 共同進化 (Co-Evolution)", Some("兩支 AI 輪流突變互打，通過自檢才升級"));
+        Self::card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("AI A:");
+                Self::draw_evo_combo(ui, "co_a_cb", &mut self.co_a);
+                ui.label("AI B:");
+                Self::draw_evo_combo(ui, "co_b_cb", &mut self.co_b);
+                ui.label("輪數:");
+                ui.add(egui::DragValue::new(&mut self.co_rounds).range(1..=50));
+                ui.label("候選:");
+                ui.add(egui::DragValue::new(&mut self.co_cands).range(1..=20));
+                ui.label("局數:");
+                ui.add(egui::DragValue::new(&mut self.co_games).range(2..=200));
+                ui.label("時間(ms):");
+                ui.add(egui::DragValue::new(&mut self.co_ms).range(5..=5000));
+                if ui.add(egui::Button::new(egui::RichText::new("▶ 啟動共同進化").color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
+                    let bd = self.base_dir.clone();
+                    let (ka, kb) = (self.co_a.clone(), self.co_b.clone());
+                    let (rounds, cands, games, ms, workers) = (self.co_rounds, self.co_cands, self.co_games, self.co_ms, self.workers);
+                    self.start_task(format!("共同進化 {} ↔ {}", ka, kb), "進化", move |st, sf| {
+                        let (Some(sa), Some(sb)) = (find_evolvable(&ka), find_evolvable(&kb)) else { return; };
+                        let st_l = Arc::clone(&st);
+                        let mut cb = |line: String| {
+                            let mut s = st_l.lock().unwrap();
+                            if line.contains("升級成功") || line.contains("完成") {
+                                s.push_event("進化", format!("{}↔{} 共同進化", sa.key, sb.key), line.trim().to_string());
+                            }
+                            s.push_log(line);
+                        };
+                        run_co_evolution_cb(&bd, sa, sb, rounds, cands, games, ms, workers, &sf, &mut cb);
+                    });
+                }
+            });
         });
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         self.draw_logbox(ui);
     }
 
     fn render_match(&mut self, ui: &mut egui::Ui) {
-        ui.heading("6. 自訂單挑對戰");
-        ui.separator();
-        ui.horizontal_wrapped(|ui| {
-            ui.label("AI 1:");
-            egui::ComboBox::from_id_salt("m_a1").selected_text(&self.m_a1).show_ui(ui, |ui| {
-                for e in ROSTER {
-                    ui.selectable_value(&mut self.m_a1, e.key.to_string(), format!("{} — {}", e.key, e.name));
-                }
-            });
-            ui.label("AI 2:");
-            egui::ComboBox::from_id_salt("m_a2").selected_text(&self.m_a2).show_ui(ui, |ui| {
-                for e in ROSTER {
-                    ui.selectable_value(&mut self.m_a2, e.key.to_string(), format!("{} — {}", e.key, e.name));
-                }
-            });
-            ui.label("局數:");
-            ui.add(egui::DragValue::new(&mut self.m_games).range(1..=500));
-            ui.label("時間(ms):");
-            ui.add(egui::DragValue::new(&mut self.m_ms).range(5..=5000));
-            if ui.add(egui::Button::new("▶ 開打").fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
-                let bd = self.base_dir.clone();
-                let (a1, a2, games, ms, workers) = (self.m_a1.clone(), self.m_a2.clone(), self.m_games, self.m_ms, self.workers);
-                self.start_task(format!("單挑 {} vs {}（{} 局）", a1, a2, games), "對戰", move |st, _sf| {
-                    let (Some((_, e1)), Some((_, e2))) = (find_ai(&a1), find_ai(&a2)) else { return; };
-                    let cmd1 = AiCmd::from_entry(&bd, e1, ms, None, None);
-                    let cmd2 = AiCmd::from_entry(&bd, e2, ms, None, None);
-                    let t0 = Instant::now();
-                    let outcomes = play_series(&cmd1, &cmd2, games, workers, true);
-                    let (w1, w2, d) = count_wld(&outcomes);
-                    let wr1 = if w1 + w2 > 0 { w1 as f64 / (w1 + w2) as f64 * 100.0 } else { 50.0 };
-                    let mut all_replays = vec![format!("=== Geister 對戰棋譜：{} vs {} ({} 場, {}ms/步) ===\n", e1.name, e2.name, games, ms)];
-                    for (gi, o) in outcomes.iter().enumerate() {
-                        let g = gi + 1;
-                        let swap = g % 2 == 0;
-                        let p1_l = if swap { e2.name } else { e1.name };
-                        let p2_l = if swap { e1.name } else { e2.name };
-                        let wl = match o.winner { 0 => "和局", 1 => e1.name, _ => e2.name };
-                        all_replays.push(format!("\n--- Game {}/{} | P1={} vs P2={} | Winner={} ({}, {}步) ---", g, games, p1_l, p2_l, wl, o.reason, o.plies));
-                        all_replays.extend(o.record.iter().cloned());
+        Self::draw_heading(ui, "6. 自訂單挑對戰", Some("任意兩支 AI 交換先後手對戰（不計入 ATP 積分）"));
+        Self::card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("AI 1:");
+                egui::ComboBox::from_id_salt("m_a1").selected_text(&self.m_a1).show_ui(ui, |ui| {
+                    for e in ROSTER {
+                        ui.selectable_value(&mut self.m_a1, e.key.to_string(), format!("{} — {}", e.key, e.name));
                     }
-                    let rpath = bd.join("棋譜紀錄").join(format!("match_{}.txt", timestamp_tag()));
-                    let _ = fs::create_dir_all(bd.join("棋譜紀錄"));
-                    let _ = fs::write(&rpath, all_replays.join("\n") + "\n");
-                    let summary = format!("{} {}W - {} {}W - {}D (勝率 {:.1}%, 耗時 {:.1}s)", e1.key, w1, e2.key, w2, d, wr1, t0.elapsed().as_secs_f64());
-                    let mut s = st.lock().unwrap();
-                    s.push_log(summary.clone());
-                    s.push_event("對戰", format!("{} vs {}", e1.key, e2.key), summary);
                 });
-            }
+                ui.label("AI 2:");
+                egui::ComboBox::from_id_salt("m_a2").selected_text(&self.m_a2).show_ui(ui, |ui| {
+                    for e in ROSTER {
+                        ui.selectable_value(&mut self.m_a2, e.key.to_string(), format!("{} — {}", e.key, e.name));
+                    }
+                });
+                ui.label("局數:");
+                ui.add(egui::DragValue::new(&mut self.m_games).range(1..=500));
+                ui.label("時間(ms):");
+                ui.add(egui::DragValue::new(&mut self.m_ms).range(5..=5000));
+                if ui.add(egui::Button::new(egui::RichText::new("▶ 開打").color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
+                    let bd = self.base_dir.clone();
+                    let (a1, a2, games, ms, workers) = (self.m_a1.clone(), self.m_a2.clone(), self.m_games, self.m_ms, self.workers);
+                    self.start_task(format!("單挑 {} vs {}（{} 局）", a1, a2, games), "對戰", move |st, _sf| {
+                        let (Some((_, e1)), Some((_, e2))) = (find_ai(&a1), find_ai(&a2)) else { return; };
+                        let cmd1 = AiCmd::from_entry(&bd, e1, ms, None, None);
+                        let cmd2 = AiCmd::from_entry(&bd, e2, ms, None, None);
+                        let t0 = Instant::now();
+                        let outcomes = play_series(&cmd1, &cmd2, games, workers, true);
+                        let (w1, w2, d) = count_wld(&outcomes);
+                        let wr1 = if w1 + w2 > 0 { w1 as f64 / (w1 + w2) as f64 * 100.0 } else { 50.0 };
+                        let mut all_replays = vec![format!("=== Geister 對戰棋譜：{} vs {} ({} 場, {}ms/步) ===\n", e1.name, e2.name, games, ms)];
+                        for (gi, o) in outcomes.iter().enumerate() {
+                            let g = gi + 1;
+                            let swap = g % 2 == 0;
+                            let p1_l = if swap { e2.name } else { e1.name };
+                            let p2_l = if swap { e1.name } else { e2.name };
+                            let wl = match o.winner { 0 => "和局", 1 => e1.name, _ => e2.name };
+                            all_replays.push(format!("\n--- Game {}/{} | P1={} vs P2={} | Winner={} ({}, {}步) ---", g, games, p1_l, p2_l, wl, o.reason, o.plies));
+                            all_replays.extend(o.record.iter().cloned());
+                        }
+                        let rpath = bd.join("棋譜紀錄").join(format!("match_{}.txt", timestamp_tag()));
+                        let _ = fs::create_dir_all(bd.join("棋譜紀錄"));
+                        let _ = fs::write(&rpath, all_replays.join("\n") + "\n");
+                        let summary = format!("{} {}W - {} {}W - {}D (勝率 {:.1}%, 耗時 {:.1}s)", e1.key, w1, e2.key, w2, d, wr1, t0.elapsed().as_secs_f64());
+                        let mut s = st.lock().unwrap();
+                        s.push_log(summary.clone());
+                        s.push_event("對戰", format!("{} vs {}", e1.key, e2.key), summary);
+                    });
+                }
+            });
         });
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         self.draw_logbox(ui);
     }
 
@@ -1301,6 +1305,8 @@ fn setup_style_and_fonts(ctx: &egui::Context) {
     visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
     visuals.widgets.active.rounding = r;
 
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.set_visuals_of(egui::Theme::Dark, visuals.clone());
     ctx.set_visuals(visuals);
 
     // Load macOS system CJK font so Traditional Chinese (`甲乙丙丁戊己庚辛` + UI) renders crisply
