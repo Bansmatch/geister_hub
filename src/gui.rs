@@ -328,9 +328,32 @@ impl GeisterApp {
         v.join(",")
     }
 
+    fn card<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        egui::Frame::none()
+            .fill(egui::Color32::from_rgb(31, 32, 36))
+            .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(50, 53, 61)))
+            .rounding(egui::Rounding::same(3.0))
+            .inner_margin(egui::Margin::same(14.0))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                add_contents(ui)
+            })
+            .inner
+    }
+
+    fn draw_heading(ui: &mut egui::Ui, title: &str, sub: Option<&str>) {
+        ui.label(egui::RichText::new(title).strong().size(18.0).color(egui::Color32::from_rgb(243, 244, 246)));
+        if let Some(s) = sub {
+            ui.label(egui::RichText::new(s).size(12.0).color(egui::Color32::from_rgb(184, 190, 201)));
+        }
+        ui.add_space(4.0);
+        ui.separator();
+        ui.add_space(8.0);
+    }
+
     fn draw_excl_picker(ui: &mut egui::Ui, set: &mut HashSet<String>) {
         ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new("點擊切換參賽/排除：").small().color(egui::Color32::GRAY));
+            ui.label(egui::RichText::new("點擊切換參賽/排除（紅色刪除線＝排除）：").small().color(egui::Color32::from_rgb(184, 190, 201)));
             if ui.small_button("預設排除").clicked() {
                 set.clear();
                 for k in ["v0", "v3", "v6", "v12"] {
@@ -509,7 +532,7 @@ impl eframe::App for GeisterApp {
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
                     ui.add_space(14.0);
-                    ui.label(egui::RichText::new("導覽目錄").small().color(egui::Color32::GRAY));
+                    ui.label(egui::RichText::new("導覽目錄").small().color(egui::Color32::from_rgb(184, 190, 201)));
                 });
                 ui.add_space(6.0);
 
@@ -574,7 +597,7 @@ impl eframe::App for GeisterApp {
                     .inner_margin(egui::Margin::same(10.0)),
             )
             .show(ctx, |ui| {
-                ui.strong("★ 即時戰況池");
+                ui.label(egui::RichText::new("★ 即時戰況池").strong().size(14.0).color(egui::Color32::from_rgb(243, 244, 246)));
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
                     for k in ["全部", "淘汰賽", "進化", "對戰"] {
@@ -598,8 +621,8 @@ impl eframe::App for GeisterApp {
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.label(egui::RichText::new(format!("[{}]", k)).small().color(egui::Color32::from_rgb(224, 159, 62)));
-                                ui.label(egui::RichText::new(t).strong());
-                                ui.label(egui::RichText::new(d).small().color(egui::Color32::from_rgb(155, 160, 172)));
+                                ui.label(egui::RichText::new(t).strong().color(egui::Color32::from_rgb(243, 244, 246)));
+                                ui.label(egui::RichText::new(d).small().color(egui::Color32::from_rgb(196, 201, 210)));
                             });
                         ui.add_space(6.0);
                     }
@@ -630,80 +653,85 @@ impl eframe::App for GeisterApp {
 
 impl GeisterApp {
     fn render_atp(&mut self, ui: &mut egui::Ui) {
-        ui.heading("1. ATP 滾動積分排行榜");
         ui.horizontal(|ui| {
-            ui.label("滾動視窗：");
-            ui.add(egui::DragValue::new(&mut self.atp_window).range(1..=200));
-            if ui.button("套用滾動").clicked() {
-                self.atp_all = false;
-                self.reload_atp();
-            }
-            if ui.button("歷史全部").clicked() {
-                self.atp_all = true;
-                self.reload_atp();
-            }
-        });
-        ui.separator();
-        if let Some(mode) = self.atp_data["mode"].as_str() {
-            ui.label(egui::RichText::new(format!("{} ｜ 已自動同步 ATP排名榜.md（含淘汰賽／聯賽／瑞士制）", mode)).small().color(egui::Color32::GRAY));
-        }
-        ui.add_space(6.0);
-        egui::Grid::new("atp_grid").striped(true).spacing([18.0, 6.0]).show(ui, |ui| {
-            for h in ["#", "AI", "總積分", "冠軍", "亞軍", "四強", "總戰績", "勝率"] {
-                ui.label(egui::RichText::new(h).strong().color(egui::Color32::GRAY));
-            }
-            ui.end_row();
-            if let Some(rows) = self.atp_data["rows"].as_array() {
-                for (i, r) in rows.iter().enumerate() {
-                    ui.label((i + 1).to_string());
-                    ui.label(egui::RichText::new(r["key"].as_str().unwrap_or("")).strong().color(egui::Color32::from_rgb(243, 244, 246)));
-                    ui.label(egui::RichText::new(r["pts"].as_u64().unwrap_or(0).to_string()).strong().color(egui::Color32::from_rgb(224, 159, 62)));
-                    ui.label(r["titles"].as_u64().unwrap_or(0).to_string());
-                    ui.label(r["finals"].as_u64().unwrap_or(0).to_string());
-                    ui.label(r["sfs"].as_u64().unwrap_or(0).to_string());
-                    ui.label(format!("{}-{}-{}", r["w"].as_u64().unwrap_or(0), r["l"].as_u64().unwrap_or(0), r["d"].as_u64().unwrap_or(0)));
-                    ui.label(format!("{:.1}%", r["wr"].as_f64().unwrap_or(0.0)));
-                    ui.end_row();
+            ui.label(egui::RichText::new("1. ATP 滾動積分排行榜").strong().size(18.0).color(egui::Color32::from_rgb(243, 244, 246)));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("歷史全部").clicked() {
+                    self.atp_all = true;
+                    self.reload_atp();
                 }
-            }
+                if ui.button("套用滾動").clicked() {
+                    self.atp_all = false;
+                    self.reload_atp();
+                }
+                ui.add(egui::DragValue::new(&mut self.atp_window).range(1..=200));
+                ui.label(egui::RichText::new("視窗：").color(egui::Color32::from_rgb(184, 190, 201)));
+            });
+        });
+        if let Some(mode) = self.atp_data["mode"].as_str() {
+            ui.label(egui::RichText::new(format!("{} ｜ 已自動同步 ATP排名榜.md（含淘汰賽／聯賽／瑞士制）", mode)).small().color(egui::Color32::from_rgb(184, 190, 201)));
+        }
+        ui.add_space(4.0);
+        ui.separator();
+        ui.add_space(8.0);
+        Self::card(ui, |ui| {
+            egui::Grid::new("atp_grid").striped(true).spacing([28.0, 8.0]).min_col_width(52.0).show(ui, |ui| {
+                for h in ["#", "AI", "總積分", "冠軍", "亞軍", "四強", "總戰績", "勝率"] {
+                    ui.label(egui::RichText::new(h).strong().color(egui::Color32::from_rgb(196, 201, 210)));
+                }
+                ui.end_row();
+                if let Some(rows) = self.atp_data["rows"].as_array() {
+                    for (i, r) in rows.iter().enumerate() {
+                        ui.label(egui::RichText::new((i + 1).to_string()).color(egui::Color32::from_rgb(230, 231, 235)));
+                        ui.label(egui::RichText::new(r["key"].as_str().unwrap_or("")).strong().color(egui::Color32::from_rgb(255, 255, 255)));
+                        ui.label(egui::RichText::new(r["pts"].as_u64().unwrap_or(0).to_string()).strong().color(egui::Color32::from_rgb(224, 159, 62)));
+                        ui.label(egui::RichText::new(r["titles"].as_u64().unwrap_or(0).to_string()).color(egui::Color32::from_rgb(230, 231, 235)));
+                        ui.label(egui::RichText::new(r["finals"].as_u64().unwrap_or(0).to_string()).color(egui::Color32::from_rgb(230, 231, 235)));
+                        ui.label(egui::RichText::new(r["sfs"].as_u64().unwrap_or(0).to_string()).color(egui::Color32::from_rgb(230, 231, 235)));
+                        ui.label(egui::RichText::new(format!("{}-{}-{}", r["w"].as_u64().unwrap_or(0), r["l"].as_u64().unwrap_or(0), r["d"].as_u64().unwrap_or(0))).color(egui::Color32::from_rgb(230, 231, 235)));
+                        ui.label(egui::RichText::new(format!("{:.1}%", r["wr"].as_f64().unwrap_or(0.0))).color(egui::Color32::from_rgb(230, 231, 235)));
+                        ui.end_row();
+                    }
+                }
+            });
         });
     }
 
     fn render_ko(&mut self, ui: &mut egui::Ui) {
-        ui.heading("2. 隨機抽籤淘汰賽");
-        ui.label(egui::RichText::new("完賽後自動寫入棋譜並結算 ATP 積分").small().color(egui::Color32::GRAY));
-        ui.separator();
-        Self::draw_excl_picker(ui, &mut self.excl_ko);
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label("每場局數:");
-            ui.add(egui::DragValue::new(&mut self.ko_games).range(2..=200));
-            ui.label("時間(ms):");
-            ui.add(egui::DragValue::new(&mut self.ko_ms).range(5..=5000));
-            if ui.add(egui::Button::new("▶ 開始淘汰賽").fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
-                let bd = self.base_dir.clone();
-                let excl = Self::excl_csv(&self.excl_ko);
-                let (games, ms, workers) = (self.ko_games, self.ko_ms, self.workers);
-                self.start_task(format!("隨機淘汰賽（{} 局, {}ms）", games, ms), "淘汰賽", move |st, sf| {
-                    let st_l = Arc::clone(&st);
-                    let mut cb = |line: String| {
-                        let mut s = st_l.lock().unwrap();
-                        if line.contains("總冠軍") {
-                            s.push_event("淘汰賽", "淘汰賽冠軍出爐".into(), line.trim().to_string());
+        Self::draw_heading(ui, "2. 隨機抽籤淘汰賽", Some("完賽後自動寫入棋譜並結算 ATP 積分"));
+        Self::card(ui, |ui| {
+            Self::draw_excl_picker(ui, &mut self.excl_ko);
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.label("每場局數:");
+                ui.add(egui::DragValue::new(&mut self.ko_games).range(2..=200));
+                ui.label("時間(ms):");
+                ui.add(egui::DragValue::new(&mut self.ko_ms).range(5..=5000));
+                if ui.add(egui::Button::new(egui::RichText::new("▶ 開始淘汰賽").color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
+                    let bd = self.base_dir.clone();
+                    let excl = Self::excl_csv(&self.excl_ko);
+                    let (games, ms, workers) = (self.ko_games, self.ko_ms, self.workers);
+                    self.start_task(format!("隨機淘汰賽（{} 局, {}ms）", games, ms), "淘汰賽", move |st, sf| {
+                        let st_l = Arc::clone(&st);
+                        let mut cb = |line: String| {
+                            let mut s = st_l.lock().unwrap();
+                            if line.contains("總冠軍") {
+                                s.push_event("淘汰賽", "淘汰賽冠軍出爐".into(), line.trim().to_string());
+                            }
+                            s.push_log(line);
+                        };
+                        run_knockout_cb(&bd, &excl, games, ms, workers, false, false, &sf, &mut cb);
+                        if !sf.load(Ordering::SeqCst) {
+                            let _ = compute_atp_json(&bd, 12, false);
+                            let mut s = st.lock().unwrap();
+                            s.need_atp_refresh = true;
+                            s.push_log("✓ ATP 滾動積分已自動結算".into());
                         }
-                        s.push_log(line);
-                    };
-                    run_knockout_cb(&bd, &excl, games, ms, workers, false, false, &sf, &mut cb);
-                    if !sf.load(Ordering::SeqCst) {
-                        let _ = compute_atp_json(&bd, 12, false);
-                        let mut s = st.lock().unwrap();
-                        s.need_atp_refresh = true;
-                        s.push_log("✓ ATP 滾動積分已自動結算".into());
-                    }
-                });
-            }
+                    });
+                }
+            });
         });
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         self.draw_logbox(ui);
     }
 
@@ -877,7 +905,7 @@ impl GeisterApp {
                 self.reload_replay_list();
             }
         });
-        ui.label(egui::RichText::new("藍鬼＝藍圈、紅鬼＝紅圈、P2（上方）＝甲乙丙丁戊己庚辛").small().color(egui::Color32::GRAY));
+        ui.label(egui::RichText::new("藍鬼＝藍圈、紅鬼＝紅圈、P2（上方）＝甲乙丙丁戊己庚辛").small().color(egui::Color32::from_rgb(184, 190, 201)));
         ui.separator();
 
         let prev_f = self.sel_replay_file;
@@ -1048,93 +1076,100 @@ impl GeisterApp {
     }
 
     fn render_roster(&self, ui: &mut egui::Ui) {
-        ui.heading("8. AI 陣容一覽");
-        ui.separator();
-        egui::Grid::new("roster_grid").striped(true).spacing([18.0, 6.0]).show(ui, |ui| {
-            for h in ["代號", "名稱", "模式", "狀態"] {
-                ui.label(egui::RichText::new(h).strong().color(egui::Color32::GRAY));
-            }
-            ui.end_row();
-            for e in ROSTER {
-                let ok = self.base_dir.join(e.rel_bin).exists();
-                ui.label(egui::RichText::new(e.key).strong().color(egui::Color32::from_rgb(243, 244, 246)));
-                ui.label(e.name);
-                ui.label(if e.mode.is_empty() { "UCT" } else { e.mode });
-                ui.colored_label(
-                    if ok { egui::Color32::from_rgb(126, 224, 163) } else { egui::Color32::from_rgb(246, 179, 175) },
-                    if ok { "已就緒" } else { "缺檔" },
-                );
+        Self::draw_heading(ui, "8. AI 陣容一覽", Some("偵測本地已編譯之 C++11 執行檔狀態"));
+        Self::card(ui, |ui| {
+            egui::Grid::new("roster_grid").striped(true).spacing([22.0, 8.0]).show(ui, |ui| {
+                for h in ["代號", "名稱", "模式", "狀態"] {
+                    ui.label(egui::RichText::new(h).strong().color(egui::Color32::from_rgb(196, 201, 210)));
+                }
                 ui.end_row();
-            }
+                for e in ROSTER {
+                    let ok = self.base_dir.join(e.rel_bin).exists();
+                    ui.label(egui::RichText::new(e.key).strong().color(egui::Color32::from_rgb(255, 255, 255)));
+                    ui.label(egui::RichText::new(e.name).color(egui::Color32::from_rgb(230, 231, 235)));
+                    ui.label(egui::RichText::new(if e.mode.is_empty() { "UCT" } else { e.mode }).color(egui::Color32::from_rgb(200, 205, 215)));
+                    ui.colored_label(
+                        if ok { egui::Color32::from_rgb(126, 224, 163) } else { egui::Color32::from_rgb(246, 179, 175) },
+                        if ok { "已就緒" } else { "缺檔" },
+                    );
+                    ui.end_row();
+                }
+            });
         });
     }
 
     fn render_book(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading("9. Alpha-Beta 開局庫");
-            if ui.button("↻ 重新載入").clicked() {
-                self.reload_book();
-            }
+            ui.label(egui::RichText::new("9. Alpha-Beta 開局庫").strong().size(18.0).color(egui::Color32::from_rgb(243, 244, 246)));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("↻ 重新載入").clicked() {
+                    self.reload_book();
+                }
+            });
         });
+        ui.add_space(4.0);
         ui.separator();
+        ui.add_space(8.0);
         if self.book_data.is_null() {
             ui.label("尚未找到 開局庫/opening_book.json");
             return;
         }
-        egui::Grid::new("book_grid").striped(true).spacing([18.0, 6.0]).show(ui, |ui| {
-            for h in ["#", "佈陣", "第 1 步", "戰績", "勝率", "平均步數"] {
-                ui.label(egui::RichText::new(h).strong().color(egui::Color32::GRAY));
-            }
-            ui.end_row();
-            if let Some(arr) = self.book_data["top_entries"].as_array() {
-                for (i, r) in arr.iter().enumerate() {
-                    ui.label((i + 1).to_string());
-                    ui.label(egui::RichText::new(r["setup"].as_str().unwrap_or("")).strong().color(egui::Color32::from_rgb(243, 244, 246)));
-                    ui.label(egui::RichText::new(r["ply1_move"].as_str().unwrap_or("")).monospace());
-                    ui.label(format!("{}-{}-{}", r["w"].as_u64().unwrap_or(0), r["l"].as_u64().unwrap_or(0), r["d"].as_u64().unwrap_or(0)));
-                    ui.label(egui::RichText::new(format!("{:.1}%", r["win_rate"].as_f64().unwrap_or(0.0))).strong().color(egui::Color32::from_rgb(224, 159, 62)));
-                    ui.label(format!("{:.1}", r["avg_plies"].as_f64().unwrap_or(0.0)));
-                    ui.end_row();
+        Self::card(ui, |ui| {
+            egui::Grid::new("book_grid").striped(true).spacing([24.0, 8.0]).show(ui, |ui| {
+                for h in ["#", "佈陣", "第 1 步", "戰績", "勝率", "平均步數"] {
+                    ui.label(egui::RichText::new(h).strong().color(egui::Color32::from_rgb(196, 201, 210)));
                 }
-            }
+                ui.end_row();
+                if let Some(arr) = self.book_data["top_entries"].as_array() {
+                    for (i, r) in arr.iter().enumerate() {
+                        ui.label(egui::RichText::new((i + 1).to_string()).color(egui::Color32::from_rgb(230, 231, 235)));
+                        ui.label(egui::RichText::new(r["setup"].as_str().unwrap_or("")).strong().color(egui::Color32::from_rgb(255, 255, 255)));
+                        ui.label(egui::RichText::new(r["ply1_move"].as_str().unwrap_or("")).monospace().color(egui::Color32::from_rgb(147, 197, 253)));
+                        ui.label(egui::RichText::new(format!("{}-{}-{}", r["w"].as_u64().unwrap_or(0), r["l"].as_u64().unwrap_or(0), r["d"].as_u64().unwrap_or(0))).color(egui::Color32::from_rgb(230, 231, 235)));
+                        ui.label(egui::RichText::new(format!("{:.1}%", r["win_rate"].as_f64().unwrap_or(0.0))).strong().color(egui::Color32::from_rgb(224, 159, 62)));
+                        ui.label(egui::RichText::new(format!("{:.1}", r["avg_plies"].as_f64().unwrap_or(0.0))).color(egui::Color32::from_rgb(230, 231, 235)));
+                        ui.end_row();
+                    }
+                }
+            });
         });
     }
 
     fn render_league(&mut self, ui: &mut egui::Ui) {
-        ui.heading("10. 巡迴循環聯賽");
-        ui.label(egui::RichText::new("完賽後自動寫入 league_*.txt 並結算 ATP 積分").small().color(egui::Color32::GRAY));
-        ui.separator();
-        Self::draw_excl_picker(ui, &mut self.excl_lg);
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label("每組局數:");
-            ui.add(egui::DragValue::new(&mut self.lg_games).range(2..=100));
-            ui.label("時間(ms):");
-            ui.add(egui::DragValue::new(&mut self.lg_ms).range(5..=5000));
-            if ui.add(egui::Button::new("▶ 開始巡迴聯賽").fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
-                let bd = self.base_dir.clone();
-                let excl = Self::excl_csv(&self.excl_lg);
-                let (games, ms, workers) = (self.lg_games, self.lg_ms, self.workers);
-                self.start_task(format!("巡迴循環聯賽（每組 {} 局, {}ms）", games, ms), "淘汰賽", move |st, sf| {
-                    let st_l = Arc::clone(&st);
-                    let mut cb = |line: String| {
-                        let mut s = st_l.lock().unwrap();
-                        if line.contains("總冠軍") {
-                            s.push_event("淘汰賽", "巡迴聯賽冠軍出爐".into(), line.trim().to_string());
+        Self::draw_heading(ui, "10. 巡迴循環聯賽", Some("完賽後自動寫入 league_*.txt 並結算 ATP 積分"));
+        Self::card(ui, |ui| {
+            Self::draw_excl_picker(ui, &mut self.excl_lg);
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.label("每組局數:");
+                ui.add(egui::DragValue::new(&mut self.lg_games).range(2..=100));
+                ui.label("時間(ms):");
+                ui.add(egui::DragValue::new(&mut self.lg_ms).range(5..=5000));
+                if ui.add(egui::Button::new(egui::RichText::new("▶ 開始巡迴聯賽").color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
+                    let bd = self.base_dir.clone();
+                    let excl = Self::excl_csv(&self.excl_lg);
+                    let (games, ms, workers) = (self.lg_games, self.lg_ms, self.workers);
+                    self.start_task(format!("巡迴循環聯賽（每組 {} 局, {}ms）", games, ms), "淘汰賽", move |st, sf| {
+                        let st_l = Arc::clone(&st);
+                        let mut cb = |line: String| {
+                            let mut s = st_l.lock().unwrap();
+                            if line.contains("總冠軍") {
+                                s.push_event("淘汰賽", "巡迴聯賽冠軍出爐".into(), line.trim().to_string());
+                            }
+                            s.push_log(line);
+                        };
+                        run_league_cb(&bd, &excl, games, ms, workers, &sf, &mut cb);
+                        if !sf.load(Ordering::SeqCst) {
+                            let _ = compute_atp_json(&bd, 12, false);
+                            let mut s = st.lock().unwrap();
+                            s.need_atp_refresh = true;
+                            s.push_log("✓ ATP 滾動積分已自動結算".into());
                         }
-                        s.push_log(line);
-                    };
-                    run_league_cb(&bd, &excl, games, ms, workers, &sf, &mut cb);
-                    if !sf.load(Ordering::SeqCst) {
-                        let _ = compute_atp_json(&bd, 12, false);
-                        let mut s = st.lock().unwrap();
-                        s.need_atp_refresh = true;
-                        s.push_log("✓ ATP 滾動積分已自動結算".into());
-                    }
-                });
-            }
+                    });
+                }
+            });
         });
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         self.draw_logbox(ui);
     }
 
@@ -1152,65 +1187,70 @@ impl GeisterApp {
         }
         ui.label(format!("已掃描 {} 份棋譜 ｜ 共 {} 局", self.analytics_data["files"].as_u64().unwrap_or(0), self.analytics_data["totalGames"].as_u64().unwrap_or(0)));
         ui.add_space(8.0);
-        ui.columns(3, |cols| {
-            cols[0].strong("結束原因分佈");
-            if let Some(arr) = self.analytics_data["reasons"].as_array() {
-                for r in arr {
-                    cols[0].label(format!("• {}: {}", r["reason"].as_str().unwrap_or(""), r["count"].as_u64().unwrap_or(0)));
+        Self::card(ui, |ui| {
+            ui.columns(3, |cols| {
+                cols[0].label(egui::RichText::new("結束原因分佈").strong().color(egui::Color32::from_rgb(255, 255, 255)));
+                cols[0].add_space(4.0);
+                if let Some(arr) = self.analytics_data["reasons"].as_array() {
+                    for r in arr {
+                        cols[0].label(egui::RichText::new(format!("• {}: {}", r["reason"].as_str().unwrap_or(""), r["count"].as_u64().unwrap_or(0))).color(egui::Color32::from_rgb(230, 231, 235)));
+                    }
                 }
-            }
-            cols[1].strong("常見紅鬼佈陣勝率");
-            if let Some(arr) = self.analytics_data["setups"].as_array() {
-                for r in arr {
-                    cols[1].label(format!("• {} : {}W-{}L ({:.1}%)", r["setup"].as_str().unwrap_or(""), r["w"].as_u64().unwrap_or(0), r["l"].as_u64().unwrap_or(0), r["wr"].as_f64().unwrap_or(0.0)));
+                cols[1].label(egui::RichText::new("常見紅鬼佈陣勝率").strong().color(egui::Color32::from_rgb(255, 255, 255)));
+                cols[1].add_space(4.0);
+                if let Some(arr) = self.analytics_data["setups"].as_array() {
+                    for r in arr {
+                        cols[1].label(egui::RichText::new(format!("• {} : {}W-{}L ({:.1}%)", r["setup"].as_str().unwrap_or(""), r["w"].as_u64().unwrap_or(0), r["l"].as_u64().unwrap_or(0), r["wr"].as_f64().unwrap_or(0.0))).color(egui::Color32::from_rgb(230, 231, 235)));
+                    }
                 }
-            }
-            cols[2].strong("高頻開局第 1 步");
-            if let Some(arr) = self.analytics_data["firstMoves"].as_array() {
-                for r in arr {
-                    cols[2].label(format!("• {} : {} 次", r["move"].as_str().unwrap_or(""), r["count"].as_u64().unwrap_or(0)));
+                cols[2].label(egui::RichText::new("高頻開局第 1 步").strong().color(egui::Color32::from_rgb(255, 255, 255)));
+                cols[2].add_space(4.0);
+                if let Some(arr) = self.analytics_data["firstMoves"].as_array() {
+                    for r in arr {
+                        cols[2].label(egui::RichText::new(format!("• {} : {} 次", r["move"].as_str().unwrap_or(""), r["count"].as_u64().unwrap_or(0))).color(egui::Color32::from_rgb(230, 231, 235)));
+                    }
                 }
-            }
+            });
         });
     }
 
     fn render_swiss(&mut self, ui: &mut egui::Ui) {
-        ui.heading("12. 瑞士制正式模擬賽");
-        ui.label(egui::RichText::new("4/5 輪、奇數補 random、20 局/輪、45s/局（≈450ms/步）、200 步和局、勝3/和1/敗0，完賽自動結算 ATP").small().color(egui::Color32::GRAY));
-        ui.separator();
-        Self::draw_excl_picker(ui, &mut self.excl_sw);
-        ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label("輪數:");
-            ui.add(egui::DragValue::new(&mut self.sw_rounds).range(1..=10));
-            ui.label("每輪局數:");
-            ui.add(egui::DragValue::new(&mut self.sw_games).range(2..=100));
-            ui.label("每步時間(ms):");
-            ui.add(egui::DragValue::new(&mut self.sw_ms).range(5..=5000));
-            if ui.add(egui::Button::new("▶ 開始瑞士制模擬").fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
-                let bd = self.base_dir.clone();
-                let excl = Self::excl_csv(&self.excl_sw);
-                let (rounds, games, ms, workers) = (self.sw_rounds, self.sw_games, self.sw_ms, self.workers);
-                self.start_task(format!("瑞士制正式模擬賽（{} 輪 × {} 局, {}ms）", rounds, games, ms), "淘汰賽", move |st, sf| {
-                    let st_l = Arc::clone(&st);
-                    let mut cb = |line: String| {
-                        let mut s = st_l.lock().unwrap();
-                        if line.contains("總冠軍") {
-                            s.push_event("淘汰賽", "瑞士制冠軍出爐".into(), line.trim().to_string());
+        Self::draw_heading(ui, "12. 瑞士制正式模擬賽", Some("4/5 輪、奇數補 random、20 局/輪、45s/局（≈450ms/步）、200 步和局、勝3/和1/敗0，完賽自動結算 ATP"));
+        Self::card(ui, |ui| {
+            Self::draw_excl_picker(ui, &mut self.excl_sw);
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("輪數:");
+                ui.add(egui::DragValue::new(&mut self.sw_rounds).range(1..=10));
+                ui.label("每輪局數:");
+                ui.add(egui::DragValue::new(&mut self.sw_games).range(2..=100));
+                ui.label("每步時間(ms):");
+                ui.add(egui::DragValue::new(&mut self.sw_ms).range(5..=5000));
+                if ui.add(egui::Button::new(egui::RichText::new("▶ 開始瑞士制模擬").color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
+                    let bd = self.base_dir.clone();
+                    let excl = Self::excl_csv(&self.excl_sw);
+                    let (rounds, games, ms, workers) = (self.sw_rounds, self.sw_games, self.sw_ms, self.workers);
+                    self.start_task(format!("瑞士制正式模擬賽（{} 輪 × {} 局, {}ms）", rounds, games, ms), "淘汰賽", move |st, sf| {
+                        let st_l = Arc::clone(&st);
+                        let mut cb = |line: String| {
+                            let mut s = st_l.lock().unwrap();
+                            if line.contains("總冠軍") {
+                                s.push_event("淘汰賽", "瑞士制冠軍出爐".into(), line.trim().to_string());
+                            }
+                            s.push_log(line);
+                        };
+                        run_swiss_cb(&bd, &excl, rounds, games, ms, workers, &sf, &mut cb);
+                        if !sf.load(Ordering::SeqCst) {
+                            let _ = compute_atp_json(&bd, 12, false);
+                            let mut s = st.lock().unwrap();
+                            s.need_atp_refresh = true;
+                            s.push_log("✓ ATP 滾動積分已自動結算".into());
                         }
-                        s.push_log(line);
-                    };
-                    run_swiss_cb(&bd, &excl, rounds, games, ms, workers, &sf, &mut cb);
-                    if !sf.load(Ordering::SeqCst) {
-                        let _ = compute_atp_json(&bd, 12, false);
-                        let mut s = st.lock().unwrap();
-                        s.need_atp_refresh = true;
-                        s.push_log("✓ ATP 滾動積分已自動結算".into());
-                    }
-                });
-            }
+                    });
+                }
+            });
         });
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         self.draw_logbox(ui);
     }
 }
