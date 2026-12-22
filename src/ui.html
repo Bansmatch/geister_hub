@@ -1,0 +1,855 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Geister Hub — AI 實驗與對戰工作台</title>
+<style>
+  :root {
+    --bg: #17181b;
+    --panel: #1f2024;
+    --panel2: #26282e;
+    --line: #32353d;
+    --text: #e6e7eb;
+    --muted: #8b909c;
+    --accent: #3b82f6;
+    --amber: #e09f3e;
+    --red: #e5534b;
+    --green: #38a169;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Noto Sans TC", sans-serif;
+    font-size: 13px; overflow: hidden;
+  }
+  button, input, select {
+    font: inherit; color: var(--text);
+    background: var(--panel2); border: 1px solid var(--line);
+    border-radius: 3px; padding: 5px 10px;
+  }
+  button { cursor: pointer; }
+  button:hover { border-color: #565b67; background: #2f3239; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.primary:hover { background: #2563eb; }
+  button.danger { background: #4a2323; border-color: #7c3535; color: #f6b3af; }
+  button.amber { background: #46351c; border-color: #8f6829; color: #f7d08a; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+
+  .app { display: grid; grid-template-rows: 46px 1fr; height: 100vh; }
+
+  /* Top Toolbar */
+  .topbar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 0 14px; background: #1c1d21; border-bottom: 1px solid var(--line);
+  }
+  .brand { font-weight: 700; letter-spacing: .2px; color: #f3f4f6; margin-right: 6px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 9px; font-size: 12px; border: 1px solid var(--line);
+    background: var(--panel2); border-radius: 3px; color: var(--muted);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+  .dot.busy { background: var(--amber); animation: pulse 1s infinite alternate; }
+  @keyframes pulse { from { opacity: .4; } to { opacity: 1; } }
+  .spacer { flex: 1; }
+
+  /* 3-Column Shell */
+  .shell { display: grid; grid-template-columns: 205px 1fr 270px; height: 100%; overflow: hidden; }
+
+  /* Left Navigation */
+  .nav {
+    background: var(--panel); border-right: 1px solid var(--line);
+    padding: 12px 0; overflow-y: auto;
+  }
+  .nav-title {
+    padding: 0 14px 8px; font-size: 11px; color: var(--muted);
+    letter-spacing: .6px; text-transform: uppercase;
+  }
+  .nav-item {
+    display: flex; align-items: center; gap: 8px;
+    width: 100%; text-align: left; background: transparent;
+    border: none; border-left: 3px solid transparent; border-radius: 0;
+    padding: 9px 14px; color: #c9ccd4;
+  }
+  .nav-item:hover { background: #26282e; }
+  .nav-item.active {
+    background: #1f3352; border-left-color: var(--accent); color: #fff; font-weight: 600;
+  }
+  .nav-num { color: var(--muted); width: 16px; font-variant-numeric: tabular-nums; }
+  .nav-item.active .nav-num { color: #93c5fd; }
+
+  /* Center Workspace */
+  .main { padding: 18px 22px; overflow-y: auto; background: var(--bg); }
+  .view-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-bottom: 10px; margin-bottom: 14px; border-bottom: 1px solid var(--line);
+  }
+  .view-head h1 { margin: 0; font-size: 17px; font-weight: 700; }
+  .view-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    padding: 14px 16px; margin-bottom: 14px;
+  }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 120px; }
+  .field label { font-size: 11px; color: var(--muted); }
+
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td {
+    text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line);
+  }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; background: #1c1d21; }
+  tr:hover td { background: #23252b; }
+  .num { text-align: right; }
+  .badge {
+    display: inline-block; padding: 1px 6px; font-size: 11px;
+    border: 1px solid var(--line); color: #cfd3dc; background: var(--panel2);
+  }
+  .badge.ok { border-color: #2f6b47; color: #7ee0a3; background: #1c3326; }
+  .badge.miss { border-color: #7c3535; color: #f6b3af; background: #3b1d1d; }
+
+  /* Console Logs */
+  .logbox {
+    background: #121316; border: 1px solid var(--line);
+    padding: 10px 12px; height: 240px; overflow-y: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px; line-height: 1.55; white-space: pre-wrap; color: #d5d8e0;
+  }
+
+  /* Replay Viewer */
+  .replay-grid { display: grid; grid-template-columns: 330px 1fr; gap: 16px; align-items: start; }
+  .board-wrap { background: var(--panel); border: 1px solid var(--line); padding: 12px; }
+  .board {
+    display: grid; grid-template-columns: repeat(6, 48px); grid-template-rows: repeat(6, 48px);
+    gap: 2px; background: var(--line); border: 2px solid #444854; width: max-content; margin: 8px auto;
+  }
+  .cell {
+    background: #1c1e24; display: flex; align-items: center; justify-content: center;
+    position: relative;
+  }
+  .cell.exit-top { background: #1d2838; }
+  .cell.exit-bot { background: #2c2124; }
+  .piece {
+    width: 36px; height: 36px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 12px; letter-spacing: .2px; color: #fff;
+  }
+  .piece.B { background: #2563eb; border: 2px solid #93c5fd; }
+  .piece.R { background: #dc2626; border: 2px solid #fca5a5; }
+  .piece.p2 { border-style: dashed; }
+  .stat-line {
+    display: flex; justify-content: space-between; font-size: 12px;
+    color: var(--muted); padding: 2px 4px;
+  }
+
+  /* Right Event Pool (matches screenshot) */
+  .aside {
+    background: var(--panel); border-left: 1px solid var(--line);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .aside-head { padding: 12px 12px 8px; border-bottom: 1px solid var(--line); }
+  .aside-title { font-weight: 700; margin-bottom: 8px; display: flex; justify-content: space-between; }
+  .filters { display: flex; gap: 4px; flex-wrap: wrap; }
+  .filters button { padding: 2px 7px; font-size: 11px; }
+  .filters button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .events { padding: 10px 12px; overflow-y: auto; flex: 1; }
+  .ev-card {
+    background: var(--panel2); border: 1px solid var(--line);
+    padding: 9px 10px; margin-bottom: 8px;
+  }
+  .ev-tag { font-size: 11px; color: var(--amber); margin-bottom: 3px; }
+  .ev-title { font-weight: 600; margin-bottom: 3px; }
+  .ev-detail { font-size: 12px; color: var(--muted); line-height: 1.4; word-break: break-word; }
+
+  /* AI Exclude Chip Selector */
+  .excl-picker {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px;
+  }
+  .excl-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 3px 8px; font-size: 12px; cursor: pointer; user-select: none;
+    border: 1px solid var(--line); background: var(--panel2); color: #d5d8e0;
+    border-radius: 3px;
+  }
+  .excl-chip.excluded {
+    background: #3b1d1d; border-color: #7c3535; color: #f6b3af; text-decoration: line-through;
+  }
+  .excl-chip input { display: none; }
+  .excl-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+  .excl-bar button { padding: 2px 7px; font-size: 11px; }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">◆ Geister Hub</div>
+    <span class="pill"><span id="statusDot" class="dot"></span><span id="statusText">待命中</span></span>
+    <div class="spacer"></div>
+    <button onclick="openReplays()">開啟棋譜夾</button>
+    <button id="stopBtn" class="danger" onclick="stopTask()" disabled>⏹ 停止任務</button>
+  </header>
+
+  <div class="shell">
+    <nav class="nav">
+      <div class="nav-title">導覽目錄</div>
+      <button class="nav-item active" data-view="atp" onclick="showView('atp')"><span class="nav-num">1.</span>ATP 積分排名</button>
+      <button class="nav-item" data-view="ko" onclick="showView('ko')"><span class="nav-num">2.</span>隨機淘汰賽</button>
+      <button class="nav-item" data-view="evolve" onclick="showView('evolve')"><span class="nav-num">3.</span>自我進化</button>
+      <button class="nav-item" data-view="finetune" onclick="showView('finetune')"><span class="nav-num">4.</span>微調進化</button>
+      <button class="nav-item" data-view="coevolve" onclick="showView('coevolve')"><span class="nav-num">5.</span>共同進化</button>
+      <button class="nav-item" data-view="match" onclick="showView('match')"><span class="nav-num">6.</span>自訂單挑對戰</button>
+      <button class="nav-item" data-view="replay" onclick="showView('replay')"><span class="nav-num">7.</span>棋譜檢視器</button>
+      <button class="nav-item" data-view="roster" onclick="showView('roster')"><span class="nav-num">8.</span>AI 陣容一覽</button>
+      <button class="nav-item" data-view="book" onclick="showView('book')"><span class="nav-num">9.</span>Alpha-Beta 開局庫</button>
+      <button class="nav-item" data-view="league" onclick="showView('league')"><span class="nav-num">10.</span>巡迴循環聯賽</button>
+      <button class="nav-item" data-view="analytics" onclick="showView('analytics')"><span class="nav-num">11.</span>棋譜統計分析</button>
+      <button class="nav-item" data-view="swiss" onclick="showView('swiss')"><span class="nav-num">12.</span>瑞士制正式模擬賽</button>
+    </nav>
+
+    <main class="main">
+      <!-- 1. ATP -->
+      <section id="view-atp">
+        <div class="view-head">
+          <div>
+            <h1>1. ATP 滾動積分排行榜</h1>
+            <div id="atpMeta" class="view-sub">載入中...</div>
+          </div>
+          <div class="row">
+            <label class="row" style="gap:5px;color:var(--muted)">
+              視窗
+              <input id="atpWindow" type="number" value="12" min="1" max="200" style="width:68px" />
+            </label>
+            <button onclick="loadAtp(false)">滾動排名</button>
+            <button onclick="loadAtp(true)">歷史全部</button>
+          </div>
+        </div>
+        <div class="card" style="padding:0">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th><th>AI</th><th class="num">總積分</th>
+                <th class="num">冠軍</th><th class="num">亞軍</th><th class="num">四強</th>
+                <th class="num">總戰績</th><th class="num">勝率</th>
+              </tr>
+            </thead>
+            <tbody id="atpBody"></tbody>
+          </table>
+        </div>
+        <div class="card">
+          <div style="font-weight:600;margin-bottom:8px">計入賽事明細</div>
+          <div id="atpEvents" style="font-size:12px;color:var(--muted);line-height:1.8"></div>
+        </div>
+      </section>
+
+      <!-- 2. Knockout -->
+      <section id="view-ko" class="hidden">
+        <div class="view-head"><div><h1>2. 隨機抽籤淘汰賽</h1><div class="view-sub">結果自動存入 棋譜紀錄/knockout_*.txt 並計入 ATP 積分</div></div></div>
+        <div class="card">
+          <div style="margin-bottom:10px">
+            <div class="excl-bar">
+              <span style="font-size:11px;color:var(--muted)">點擊切換參賽 / 排除（紅色刪除線＝排除）：</span>
+              <button onclick="setExclPreset('ko','default')">預設排除</button>
+              <button onclick="setExclPreset('ko','none')">全部參賽</button>
+              <button onclick="setExclPreset('ko','top5')">只留主力</button>
+            </div>
+            <div id="koExclPicker" class="excl-picker"></div>
+          </div>
+          <div class="row">
+            <div class="field"><label>每場局數</label><input id="koGames" type="number" value="20" min="2" max="200" style="width:90px" /></div>
+            <div class="field"><label>思考時間 (ms)</label><input id="koMs" type="number" value="50" min="5" max="5000" style="width:100px" /></div>
+            <div class="field"><label>&nbsp;</label><button class="primary" onclick="runKo()">▶ 開始淘汰賽</button></div>
+          </div>
+        </div>
+        <div class="card"><div style="font-weight:600;margin-bottom:6px">即時輸出</div><div class="logbox" data-log></div></div>
+      </section>
+
+      <!-- 3. Self-Evolution -->
+      <section id="view-evolve" class="hidden">
+        <div class="view-head"><div><h1>3. 自我進化 (Self-Evolution)</h1><div class="view-sub">突變候選挑戰現任冠軍，勝出自動寫回 JSON 並重編譯</div></div></div>
+        <div class="card">
+          <div class="row">
+            <div class="field"><label>目標 AI</label><select id="evoAi"><option>v15</option><option>v13</option><option>v16</option><option>v14</option></select></div>
+            <div class="field"><label>進化代數</label><input id="evoGens" type="number" value="6" min="1" max="100" style="width:80px" /></div>
+            <div class="field"><label>每代候選</label><input id="evoCands" type="number" value="3" min="1" max="20" style="width:80px" /></div>
+            <div class="field"><label>對戰局數</label><input id="evoGames" type="number" value="20" min="2" max="200" style="width:80px" /></div>
+            <div class="field"><label>時間 (ms)</label><input id="evoMs" type="number" value="50" min="5" max="5000" style="width:80px" /></div>
+            <div class="field"><label>&nbsp;</label><button class="primary" onclick="runEvolve()">▶ 啟動自我進化</button></div>
+          </div>
+        </div>
+        <div class="card"><div style="font-weight:600;margin-bottom:6px">即時輸出</div><div class="logbox" data-log></div></div>
+      </section>
+
+      <!-- 4. Fine-Tune -->
+      <section id="view-finetune" class="hidden">
+        <div class="view-head"><div><h1>4. 微調進化 (Coordinate Ascent)</h1><div class="view-sub">逐一微調單一參數 ±步幅，複驗通過才晉升</div></div></div>
+        <div class="card">
+          <div class="row">
+            <div class="field"><label>目標 AI</label><select id="ftAi"><option>v15</option><option>v13</option><option>v16</option><option>v14</option></select></div>
+            <div class="field"><label>微調輪數</label><input id="ftRounds" type="number" value="2" min="1" max="20" style="width:80px" /></div>
+            <div class="field"><label>評估局數</label><input id="ftGames" type="number" value="16" min="2" max="200" style="width:80px" /></div>
+            <div class="field"><label>時間 (ms)</label><input id="ftMs" type="number" value="50" min="5" max="5000" style="width:80px" /></div>
+            <div class="field"><label>&nbsp;</label><button class="primary" onclick="runFinetune()">▶ 啟動微調進化</button></div>
+          </div>
+        </div>
+        <div class="card"><div style="font-weight:600;margin-bottom:6px">即時輸出</div><div class="logbox" data-log></div></div>
+      </section>
+
+      <!-- 5. Co-Evolution -->
+      <section id="view-coevolve" class="hidden">
+        <div class="view-head"><div><h1>5. 共同進化 (Co-Evolution)</h1><div class="view-sub">兩支 AI 輪流突變互打，通過自檢才升級</div></div></div>
+        <div class="card">
+          <div class="row">
+            <div class="field"><label>AI A</label><select id="coA"><option>v15</option><option>v13</option><option>v16</option><option>v14</option></select></div>
+            <div class="field"><label>AI B</label><select id="coB"><option>v16</option><option>v15</option><option>v13</option><option>v14</option></select></div>
+            <div class="field"><label>輪數</label><input id="coRounds" type="number" value="6" min="1" max="50" style="width:76px" /></div>
+            <div class="field"><label>候選</label><input id="coCands" type="number" value="3" min="1" max="20" style="width:76px" /></div>
+            <div class="field"><label>局數</label><input id="coGames" type="number" value="20" min="2" max="200" style="width:76px" /></div>
+            <div class="field"><label>時間 (ms)</label><input id="coMs" type="number" value="50" min="5" max="5000" style="width:80px" /></div>
+            <div class="field"><label>&nbsp;</label><button class="primary" onclick="runCoevolve()">▶ 啟動共同進化</button></div>
+          </div>
+        </div>
+        <div class="card"><div style="font-weight:600;margin-bottom:6px">即時輸出</div><div class="logbox" data-log></div></div>
+      </section>
+
+      <!-- 6. Custom Match -->
+      <section id="view-match" class="hidden">
+        <div class="view-head"><div><h1>6. 自訂單挑對戰</h1><div class="view-sub">任意兩支 AI 交換先後手對戰（不計入 ATP 積分）</div></div></div>
+        <div class="card">
+          <div class="row">
+            <div class="field"><label>AI 1</label><select id="mA1"></select></div>
+            <div class="field"><label>AI 2</label><select id="mA2"></select></div>
+            <div class="field"><label>局數</label><input id="mGames" type="number" value="20" min="1" max="500" style="width:85px" /></div>
+            <div class="field"><label>時間 (ms)</label><input id="mMs" type="number" value="50" min="5" max="5000" style="width:90px" /></div>
+            <div class="field"><label>&nbsp;</label><button class="primary" onclick="runMatch()">▶ 開打</button></div>
+          </div>
+        </div>
+        <div class="card"><div style="font-weight:600;margin-bottom:6px">即時輸出</div><div class="logbox" data-log></div></div>
+      </section>
+
+      <!-- 7. Replay Viewer -->
+      <section id="view-replay" class="hidden">
+        <div class="view-head">
+          <div><h1>7. 視覺化棋譜檢視器</h1><div class="view-sub">藍鬼＝藍色圓圈、紅鬼＝紅色圓圈、虛線框＝P2（上方）</div></div>
+          <button onclick="loadReplayList()">↻ 重整棋譜</button>
+        </div>
+        <div class="card">
+          <div class="row">
+            <div class="field" style="flex:1"><label>選擇棋譜檔</label><select id="repFile" onchange="loadReplayFile()"></select></div>
+            <div class="field" style="flex:1"><label>選擇對局</label><select id="repGame" onchange="selectGame()"></select></div>
+          </div>
+        </div>
+        <div class="replay-grid">
+          <div class="board-wrap">
+            <div class="stat-line"><span id="repP2Stat">P2 (上方)</span><span id="repSet2"></span></div>
+            <div id="board" class="board"></div>
+            <div class="stat-line"><span id="repP1Stat">P1 (下方)</span><span id="repSet1"></span></div>
+            <div class="row" style="justify-content:center;margin-top:10px;gap:6px">
+              <button onclick="stepTo(0)">|◀</button>
+              <button onclick="stepBy(-1)">◀</button>
+              <button id="playBtn" class="primary" onclick="togglePlay()">播放</button>
+              <button onclick="stepBy(1)">▶</button>
+              <button onclick="stepEnd()">▶|</button>
+            </div>
+            <input id="stepSlider" type="range" min="0" max="0" value="0" style="width:100%;margin-top:8px" oninput="stepTo(+this.value)" />
+            <div id="stepDesc" style="text-align:center;font-size:12px;color:#cbd5e1;margin-top:4px">尚未載入棋譜</div>
+          </div>
+          <div class="card" style="max-height:430px;overflow-y:auto">
+            <div id="gameHeader" style="font-weight:600;margin-bottom:8px;color:var(--amber)">—</div>
+            <div id="moveList" style="font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.7"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 8. Roster -->
+      <section id="view-roster" class="hidden">
+        <div class="view-head"><div><h1>8. AI 陣容一覽</h1><div class="view-sub">偵測本地已編譯之 C++11 執行檔狀態</div></div></div>
+        <div class="card" style="padding:0">
+          <table>
+            <thead><tr><th>代號</th><th>名稱</th><th>模式</th><th>狀態</th></tr></thead>
+            <tbody id="rosterBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 9. Opening Book -->
+      <section id="view-book" class="hidden">
+        <div class="view-head">
+          <div><h1>9. Alpha-Beta 開局庫</h1><div id="bookMeta" class="view-sub">讀取 開局庫/opening_book.json</div></div>
+          <button onclick="loadBook()">↻ 重新載入</button>
+        </div>
+        <div class="card" style="padding:0">
+          <table>
+            <thead><tr><th>#</th><th>佈陣 (SET)</th><th>第 1 步 (MOV)</th><th class="num">戰績</th><th class="num">勝率</th><th class="num">平均步數</th><th class="num">逃脫/吃藍/誘吃紅</th></tr></thead>
+            <tbody id="bookBody"></tbody>
+          </table>
+        </div>
+        <div class="card">
+          <div style="font-weight:600;margin-bottom:8px">後手應對表（P2 Ply 2）</div>
+          <div id="bookP2" style="font-size:12px;color:var(--muted);line-height:1.9"></div>
+        </div>
+      </section>
+
+      <!-- 10. Round-Robin League -->
+      <section id="view-league" class="hidden">
+        <div class="view-head"><div><h1>10. 巡迴循環聯賽</h1><div class="view-sub">全部參賽 AI 兩兩對戰，自動存入 棋譜紀錄/league_*.txt 並計入 ATP 積分</div></div></div>
+        <div class="card">
+          <div style="margin-bottom:10px">
+            <div class="excl-bar">
+              <span style="font-size:11px;color:var(--muted)">點擊切換參賽 / 排除（紅色刪除線＝排除）：</span>
+              <button onclick="setExclPreset('lg','default')">預設排除</button>
+              <button onclick="setExclPreset('lg','none')">全部參賽</button>
+              <button onclick="setExclPreset('lg','top5')">只留主力</button>
+            </div>
+            <div id="lgExclPicker" class="excl-picker"></div>
+          </div>
+          <div class="row">
+            <div class="field"><label>每組局數</label><input id="lgGames" type="number" value="6" min="2" max="100" style="width:90px" /></div>
+            <div class="field"><label>思考時間 (ms)</label><input id="lgMs" type="number" value="40" min="5" max="5000" style="width:100px" /></div>
+            <div class="field"><label>&nbsp;</label><button class="primary" onclick="runLeague()">▶ 開始巡迴聯賽</button></div>
+          </div>
+        </div>
+        <div class="card"><div style="font-weight:600;margin-bottom:6px">即時輸出</div><div class="logbox" data-log></div></div>
+      </section>
+
+      <!-- 11. Analytics -->
+      <section id="view-analytics" class="hidden">
+        <div class="view-head">
+          <div><h1>11. 棋譜統計分析</h1><div id="anMeta" class="view-sub">分析最新 40 份棋譜紀錄</div></div>
+          <button onclick="loadAnalytics()">↻ 重新分析</button>
+        </div>
+        <div class="card" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px">
+          <div><div style="font-weight:600;margin-bottom:8px">結束原因分佈</div><div id="anReasons" style="font-size:12px;line-height:1.9"></div></div>
+          <div><div style="font-weight:600;margin-bottom:8px">常見紅鬼佈陣勝率</div><div id="anSetups" style="font-size:12px;line-height:1.9"></div></div>
+          <div><div style="font-weight:600;margin-bottom:8px">高頻開局第 1 步</div><div id="anMoves" style="font-size:12px;line-height:1.9"></div></div>
+        </div>
+      </section>
+
+      <!-- 12. Official Swiss Tournament -->
+      <section id="view-swiss" class="hidden">
+        <div class="view-head"><div><h1>12. 瑞士制正式模擬賽</h1><div class="view-sub">依期末簡報規則：4/5 輪瑞士制、奇數自動補 random、20 局/輪、45s/局（≈450ms/步）、200 步和局、勝3/和1/敗0</div></div></div>
+        <div class="card">
+          <div style="margin-bottom:10px">
+            <div class="excl-bar">
+              <span style="font-size:11px;color:var(--muted)">點擊切換參賽 / 排除（紅色刪除線＝排除）：</span>
+              <button onclick="setExclPreset('sw','default')">預設排除</button>
+              <button onclick="setExclPreset('sw','none')">全部參賽</button>
+              <button onclick="setExclPreset('sw','top5')">只留主力</button>
+            </div>
+            <div id="swExclPicker" class="excl-picker"></div>
+          </div>
+          <div class="row">
+            <div class="field"><label>輪數</label><input id="swRounds" type="number" value="5" min="1" max="10" style="width:72px" /></div>
+            <div class="field"><label>每輪局數</label><input id="swGames" type="number" value="20" min="2" max="100" style="width:82px" /></div>
+            <div class="field"><label>每步時間 (ms)</label><input id="swMs" type="number" value="450" min="5" max="5000" style="width:96px" /></div>
+            <div class="field"><label>&nbsp;</label><button class="primary" onclick="runSwiss()">▶ 開始瑞士制模擬</button></div>
+          </div>
+          <div style="margin-top:8px;font-size:12px;color:var(--muted)">提示：單輪 20 局 × 450ms/步 會跑較久；若想快速試跑，可先把每步時間調成 <code>50ms</code>。</div>
+        </div>
+        <div class="card"><div style="font-weight:600;margin-bottom:6px">即時輸出</div><div class="logbox" data-log></div></div>
+      </section>
+    </main>
+
+    <!-- Right Panel: Live Events (inspired by screenshot's 靈感池) -->
+    <aside class="aside">
+      <div class="aside-head">
+        <div class="aside-title"><span>★ 即時戰況池</span><span id="evCount" style="color:var(--muted);font-weight:400">0</span></div>
+        <div class="filters" id="evFilters">
+          <button class="active" data-k="全部" onclick="setFilter('全部')">全部</button>
+          <button data-k="淘汰賽" onclick="setFilter('淘汰賽')">淘汰賽</button>
+          <button data-k="進化" onclick="setFilter('進化')">進化</button>
+          <button data-k="對戰" onclick="setFilter('對戰')">對戰</button>
+        </div>
+      </div>
+      <div id="eventsBox" class="events"></div>
+    </aside>
+  </div>
+</div>
+
+<script>
+const INIT_POS = [[1,4],[2,4],[3,4],[4,4],[1,5],[2,5],[3,5],[4,5]];
+const P2_LABELS = ['甲','乙','丙','丁','戊','己','庚','辛'];
+const DIRS = {NORTH:[0,-1],N:[0,-1],SOUTH:[0,1],S:[0,1],WEST:[-1,0],W:[-1,0],EAST:[1,0],E:[1,0]};
+let currentFilter = '全部';
+let allEvents = [];
+let rosterLoaded = false;
+let wasRunning = false;
+let gamesData = [];
+let curGame = null;
+let curStep = 0;
+let playTimer = null;
+
+function showView(name) {
+  document.querySelectorAll('main > section').forEach(s => s.classList.add('hidden'));
+  document.getElementById('view-' + name).classList.remove('hidden');
+  document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === name));
+  if (name === 'replay' && !document.getElementById('repFile').options.length) loadReplayList();
+  if (name === 'atp') loadAtp();
+  if (name === 'book') loadBook();
+  if (name === 'analytics') loadAnalytics();
+}
+
+function setFilter(k) {
+  currentFilter = k;
+  document.querySelectorAll('#evFilters button').forEach(b => b.classList.toggle('active', b.dataset.k === k));
+  renderEvents();
+}
+
+function renderEvents() {
+  const list = currentFilter === '全部' ? allEvents : allEvents.filter(e => e.kind === currentFilter);
+  document.getElementById('evCount').textContent = list.length;
+  document.getElementById('eventsBox').innerHTML = list.map(e => `
+    <div class="ev-card">
+      <div class="ev-tag">[${e.kind}]</div>
+      <div class="ev-title">${esc(e.title)}</div>
+      <div class="ev-detail">${esc(e.detail)}</div>
+    </div>`).join('');
+}
+
+function esc(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+async function post(url) {
+  const r = await fetch(url, { method: 'POST' });
+  const j = await r.json();
+  if (j.ok === false && j.error) alert(j.error);
+  pollStatus();
+}
+
+const DEFAULT_EXCL = new Set(['v0','v3','v6','v12']);
+const TOP5_KEEP = new Set(['v15','v13','v10','v16','v14(uctv2)']);
+let rosterKeys = [];
+const exclState = { ko: new Set(DEFAULT_EXCL), lg: new Set(DEFAULT_EXCL), sw: new Set(DEFAULT_EXCL) };
+
+function renderExclPicker(prefix) {
+  const el = document.getElementById(prefix + 'ExclPicker');
+  if (!el) return;
+  const set = exclState[prefix];
+  el.innerHTML = rosterKeys.map(k => {
+    const isEx = set.has(k);
+    return `<label class="excl-chip ${isEx ? 'excluded' : ''}" onclick="toggleExcl('${prefix}','${k}')">${esc(k)}</label>`;
+  }).join('');
+}
+
+function toggleExcl(prefix, key) {
+  const set = exclState[prefix];
+  if (set.has(key)) set.delete(key); else set.add(key);
+  renderExclPicker(prefix);
+}
+
+function setExclPreset(prefix, mode) {
+  const set = exclState[prefix];
+  set.clear();
+  if (mode === 'default') DEFAULT_EXCL.forEach(k => set.add(k));
+  else if (mode === 'top5') rosterKeys.forEach(k => { if (!TOP5_KEEP.has(k)) set.add(k); });
+  renderExclPicker(prefix);
+}
+
+function getExclCsv(prefix) {
+  return Array.from(exclState[prefix]).join(',');
+}
+
+function runKo() {
+  const p = new URLSearchParams({
+    exclude: getExclCsv('ko'),
+    games: document.getElementById('koGames').value,
+    ms: document.getElementById('koMs').value
+  });
+  post('/api/run/ko?' + p);
+}
+function runEvolve() {
+  const p = new URLSearchParams({
+    ai: document.getElementById('evoAi').value,
+    gens: document.getElementById('evoGens').value,
+    cands: document.getElementById('evoCands').value,
+    games: document.getElementById('evoGames').value,
+    ms: document.getElementById('evoMs').value
+  });
+  post('/api/run/evolve?' + p);
+}
+function runFinetune() {
+  const p = new URLSearchParams({
+    ai: document.getElementById('ftAi').value,
+    rounds: document.getElementById('ftRounds').value,
+    games: document.getElementById('ftGames').value,
+    ms: document.getElementById('ftMs').value
+  });
+  post('/api/run/finetune?' + p);
+}
+function runCoevolve() {
+  const p = new URLSearchParams({
+    a: document.getElementById('coA').value,
+    b: document.getElementById('coB').value,
+    rounds: document.getElementById('coRounds').value,
+    cands: document.getElementById('coCands').value,
+    games: document.getElementById('coGames').value,
+    ms: document.getElementById('coMs').value
+  });
+  post('/api/run/coevolve?' + p);
+}
+function runMatch() {
+  const p = new URLSearchParams({
+    a1: document.getElementById('mA1').value,
+    a2: document.getElementById('mA2').value,
+    games: document.getElementById('mGames').value,
+    ms: document.getElementById('mMs').value
+  });
+  post('/api/run/match?' + p);
+}
+function runLeague() {
+  const p = new URLSearchParams({
+    exclude: getExclCsv('lg'),
+    games: document.getElementById('lgGames').value,
+    ms: document.getElementById('lgMs').value
+  });
+  post('/api/run/league?' + p);
+}
+function runSwiss() {
+  const p = new URLSearchParams({
+    exclude: getExclCsv('sw'),
+    rounds: document.getElementById('swRounds').value,
+    games: document.getElementById('swGames').value,
+    ms: document.getElementById('swMs').value
+  });
+  post('/api/run/swiss?' + p);
+}
+async function loadBook() {
+  const r = await fetch('/api/opening_book');
+  const j = await r.json();
+  if (j.error) { document.getElementById('bookMeta').textContent = j.error; return; }
+  document.getElementById('bookMeta').textContent = `更新：${j.generated_at || '-'} ｜ 驗證：每組 ${j.games_per_candidate || '-'} 局 ｜ 對手：${(j.bench_opponents || []).join(', ')}`;
+  document.getElementById('bookBody').innerHTML = (j.top_entries || []).map((x, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td><b>${esc(x.setup)}</b></td>
+      <td><code>${esc(x.ply1_move)}</code></td>
+      <td class="num">${x.w}-${x.l}-${x.d}</td>
+      <td class="num" style="color:var(--amber);font-weight:700">${Number(x.win_rate).toFixed(1)}%</td>
+      <td class="num">${Number(x.avg_plies).toFixed(1)}</td>
+      <td class="num">${x.win_reasons ? `${x.win_reasons.ChessEscape}/${x.win_reasons.NoBlueGhost}/${x.win_reasons.NoRedGhost}` : '—'}</td>
+    </tr>`).join('');
+  const p2 = j.p2_responses || {};
+  const keys = Object.keys(p2);
+  document.getElementById('bookP2').innerHTML = keys.length
+    ? keys.map(s => `<div>• 己方 <b>${esc(s)}</b>：${Object.entries(p2[s]).map(([k,v]) => `<code>${esc(k)}</code> → <b style="color:#93c5fd">${esc(v)}</b>`).join(' ｜ ')}</div>`).join('')
+    : '尚無後手應對資料（可重跑 build_opening_book_v2.py 生成）。';
+}
+async function loadAnalytics() {
+  const r = await fetch('/api/analytics');
+  const j = await r.json();
+  document.getElementById('anMeta').textContent = `已掃描 ${j.files} 份棋譜 ｜ 共 ${j.totalGames} 局`;
+  document.getElementById('anReasons').innerHTML = (j.reasons || []).map(x => `<div>• ${esc(x.reason)}：<b style="color:var(--amber)">${x.count}</b></div>`).join('');
+  document.getElementById('anSetups').innerHTML = (j.setups || []).map(x => `<div>• <b>${esc(x.setup)}</b>：${x.w}W-${x.l}L（<span style="color:#7ee0a3">${x.wr}%</span>）</div>`).join('');
+  document.getElementById('anMoves').innerHTML = (j.firstMoves || []).map(x => `<div>• <code>${esc(x.move)}</code>：${x.count} 次</div>`).join('');
+}
+function stopTask() { post('/api/stop'); }
+function openReplays() { post('/api/open_replays'); }
+
+async function loadAtp(all = false) {
+  const w = document.getElementById('atpWindow').value || 12;
+  const r = await fetch(`/api/atp?window=${w}&all=${all ? 1 : 0}`);
+  const j = await r.json();
+  document.getElementById('atpMeta').textContent = j.mode + ' ｜ 已同步 ATP排名榜.md';
+  document.getElementById('atpBody').innerHTML = j.rows.map((x, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td><b>${esc(x.key)}</b></td>
+      <td class="num" style="color:var(--amber);font-weight:700">${x.pts}</td>
+      <td class="num">${x.titles}</td>
+      <td class="num">${x.finals}</td>
+      <td class="num">${x.sfs}</td>
+      <td class="num">${x.w}-${x.l}-${x.d}</td>
+      <td class="num">${x.wr.toFixed(1)}%</td>
+    </tr>`).join('');
+  document.getElementById('atpEvents').innerHTML = j.events.map(e =>
+    `<div>• <code>${esc(e.file)}</code>（${esc(e.kind)}）— ${esc(e.summary)}</div>`).join('');
+}
+
+async function pollStatus() {
+  try {
+    const r = await fetch('/api/status');
+    const j = await r.json();
+    const dot = document.getElementById('statusDot');
+    const txt = document.getElementById('statusText');
+    dot.classList.toggle('busy', j.running);
+    txt.textContent = j.running ? ('執行中：' + j.task) : '待命中';
+    document.getElementById('stopBtn').disabled = !j.running;
+    if (wasRunning && !j.running) {
+      loadAtp();
+    }
+    wasRunning = !!j.running;
+
+    const logText = j.logs.join('\n');
+    document.querySelectorAll('[data-log]').forEach(el => {
+      const atBot = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
+      el.textContent = logText;
+      if (atBot) el.scrollTop = el.scrollHeight;
+    });
+
+    allEvents = j.events;
+    renderEvents();
+
+    if (!rosterLoaded && j.roster) {
+      rosterLoaded = true;
+      document.getElementById('rosterBody').innerHTML = j.roster.map(a => `
+        <tr>
+          <td><b>${esc(a.key)}</b></td>
+          <td>${esc(a.name)}</td>
+          <td>${esc(a.mode || 'UCT')}</td>
+          <td><span class="badge ${a.ok ? 'ok' : 'miss'}">${a.ok ? '已就緒' : '缺檔'}</span></td>
+        </tr>`).join('');
+      const opts = j.roster.map(a => `<option value="${esc(a.key)}">${esc(a.key)} — ${esc(a.name)}</option>`).join('');
+      document.getElementById('mA1').innerHTML = opts;
+      document.getElementById('mA2').innerHTML = opts;
+      document.getElementById('mA1').value = 'v15';
+      document.getElementById('mA2').value = 'v13';
+      if (j.evolvables && j.evolvables.length) {
+        const evoOpts = j.evolvables.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('');
+        ['evoAi','ftAi','coA','coB'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.innerHTML = evoOpts;
+        });
+        document.getElementById('evoAi').value = 'v15';
+        document.getElementById('ftAi').value = 'v15';
+        document.getElementById('coA').value = 'v15';
+        document.getElementById('coB').value = 'v16';
+      }
+      rosterKeys = j.roster.filter(a => a.key !== 'uct' && a.key !== 'random').map(a => a.key);
+      ['ko','lg','sw'].forEach(renderExclPicker);
+    }
+  } catch (e) {}
+}
+
+async function loadReplayList() {
+  const r = await fetch('/api/replays');
+  const list = await r.json();
+  const sel = document.getElementById('repFile');
+  sel.innerHTML = list.map(f => `<option value="${esc(f.name)}">[${f.kind}] ${esc(f.name)}</option>`).join('');
+  if (list.length) loadReplayFile();
+}
+
+async function loadReplayFile() {
+  const fname = document.getElementById('repFile').value;
+  if (!fname) return;
+  const r = await fetch('/api/replay?file=' + encodeURIComponent(fname));
+  gamesData = await r.json();
+  const gs = document.getElementById('repGame');
+  gs.innerHTML = (Array.isArray(gamesData) ? gamesData : []).map((g, i) =>
+    `<option value="${i}">#${i+1} ${esc(g.header)} (${g.moves.length}步)</option>`).join('');
+  selectGame();
+}
+
+function fmtSet2(s) {
+  return String(s || '').split('').map(ch => {
+    const i = ch.charCodeAt(0) - 65;
+    return (i >= 0 && i < 8) ? P2_LABELS[i] : ch;
+  }).join('');
+}
+
+function selectGame() {
+  stopPlay();
+  const idx = +document.getElementById('repGame').value || 0;
+  curGame = gamesData[idx] || null;
+  curStep = 0;
+  if (!curGame) return;
+  document.getElementById('gameHeader').textContent = curGame.header;
+  document.getElementById('repSet1').textContent = '紅: ' + curGame.p1Set;
+  document.getElementById('repSet2').textContent = '紅: ' + fmtSet2(curGame.p2Set);
+  document.getElementById('stepSlider').max = curGame.moves.length;
+  renderMoves();
+  renderBoard();
+}
+
+function renderMoves() {
+  if (!curGame) return;
+  document.getElementById('moveList').innerHTML = curGame.moves.map((m, i) => {
+    const active = (i + 1) === curStep ? 'background:#1f3352;color:#fff;padding:0 4px;' : '';
+    const extra = m.esc ? ' ⚑逃脫' : (m.cap ? ` ✕吃${m.cap}` : '');
+    const pLbl = m.t === 1 ? (P2_LABELS[m.p.charCodeAt(0) - 65] || m.p) : m.p;
+    return `<div style="cursor:pointer;${active}" onclick="stepTo(${i+1})">Ply ${m.ply}: P${m.t+1} ${pLbl},${m.d}${extra}</div>`;
+  }).join('');
+}
+
+function renderBoard() {
+  const b = document.getElementById('board');
+  if (!curGame) { b.innerHTML = ''; return; }
+  const pls = [0, 1].map(pi => {
+    const reds = pi === 0 ? curGame.p1Set : curGame.p2Set;
+    return INIT_POS.map(([x, y], i) => ({
+      x, y, ch: pi === 0 ? String.fromCharCode(65 + i) : P2_LABELS[i],
+      c: reds.includes(String.fromCharCode(65 + i)) ? 'R' : 'B',
+      alive: true, esc: false
+    }));
+  });
+  let desc = '初始佈陣';
+  for (let s = 0; s < curStep && s < curGame.moves.length; s++) {
+    const m = curGame.moves[s];
+    const pi = m.p.charCodeAt(0) - 65;
+    const d = DIRS[m.d];
+    if (!d || pi < 0 || pi >= 8) continue;
+    const pLbl = m.t === 1 ? P2_LABELS[pi] : m.p;
+    if (m.esc) {
+      pls[m.t][pi].esc = true;
+      desc = `Ply ${m.ply}: P${m.t+1} ${pLbl},${m.d} → 逃脫獲勝`;
+      break;
+    }
+    const nx = pls[m.t][pi].x + d[0], ny = pls[m.t][pi].y + d[1];
+    pls[m.t][pi].x = nx; pls[m.t][pi].y = ny;
+    for (const op of pls[1 - m.t]) {
+      if (op.alive && op.x === 5 - nx && op.y === 5 - ny) { op.alive = false; break; }
+    }
+    desc = `Ply ${m.ply}: P${m.t+1} ${pLbl},${m.d}` + (m.cap ? ` (吃掉 ${m.cap})` : '');
+  }
+  const grid = Array.from({length: 6}, () => Array(6).fill(null));
+  for (const p of pls[0]) if (p.alive && !p.esc) grid[p.y][p.x] = { ...p, p2: false };
+  for (const p of pls[1]) if (p.alive && !p.esc) grid[5 - p.y][5 - p.x] = { ...p, p2: true };
+
+  let html = '';
+  for (let y = 0; y < 6; y++) {
+    for (let x = 0; x < 6; x++) {
+      const cls = (y === 0 && (x === 0 || x === 5)) ? 'cell exit-top' : (y === 5 && (x === 0 || x === 5)) ? 'cell exit-bot' : 'cell';
+      const q = grid[y][x];
+      html += `<div class="${cls}">${q ? `<div class="piece ${q.c} ${q.p2 ? 'p2' : ''}">${q.ch}</div>` : ''}</div>`;
+    }
+  }
+  b.innerHTML = html;
+  document.getElementById('stepSlider').value = curStep;
+  document.getElementById('stepDesc').textContent = `[${curStep}/${curGame.moves.length}] ${desc}`;
+  document.getElementById('repP1Stat').textContent = `P1 藍:${pls[0].filter(p=>p.alive&&p.c==='B').length} 紅:${pls[0].filter(p=>p.alive&&p.c==='R').length}`;
+  document.getElementById('repP2Stat').textContent = `P2 藍:${pls[1].filter(p=>p.alive&&p.c==='B').length} 紅:${pls[1].filter(p=>p.alive&&p.c==='R').length}`;
+  renderMoves();
+}
+
+function stepTo(n) {
+  if (!curGame) return;
+  curStep = Math.max(0, Math.min(curGame.moves.length, n));
+  renderBoard();
+}
+function stepBy(d) { stepTo(curStep + d); }
+function stepEnd() { if (curGame) stepTo(curGame.moves.length); }
+function stopPlay() {
+  if (playTimer) { clearInterval(playTimer); playTimer = null; }
+  document.getElementById('playBtn').textContent = '播放';
+}
+function togglePlay() {
+  if (playTimer) { stopPlay(); return; }
+  if (!curGame) return;
+  document.getElementById('playBtn').textContent = '暫停';
+  playTimer = setInterval(() => {
+    if (curStep >= curGame.moves.length) { stopPlay(); return; }
+    curStep++; renderBoard();
+  }, 420);
+}
+
+loadAtp();
+pollStatus();
+setInterval(pollStatus, 1000);
+</script>
+</body>
+</html>
