@@ -275,7 +275,7 @@ fn handle_client(
                     }
                     s.push_log(line);
                 };
-                run_swiss_cb(&bd, &excl, rounds, games, ms, workers, &sf, &mut cb);
+                run_swiss_cb(&bd, &excl, rounds, games, ms, workers, false, &sf, &mut cb);
                 if !sf.load(Ordering::SeqCst) {
                     let _ = compute_atp_json(&bd, 12, false);
                     let mut s = st.lock().unwrap();
@@ -355,7 +355,7 @@ fn handle_client(
                     }
                     s.push_log(line);
                 };
-                run_knockout_cb(&bd, &excl, games, ms, workers, false, false, &sf, &mut cb);
+                run_knockout_cb(&bd, &excl, games, ms, workers, false, false, false, &sf, &mut cb);
                 if !sf.load(Ordering::SeqCst) {
                     let _ = compute_atp_json(&bd, 12, false);
                     let mut s = st.lock().unwrap();

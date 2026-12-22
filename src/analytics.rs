@@ -246,7 +246,9 @@ pub fn run_league_cb(
 }
 
 /// Swiss-System Official Tournament Simulator:
-/// 4/5 rounds, odd count auto-adds `random`, 200-ply draw, 3/1/0 points per win/draw/loss.
+/// 4/5 rounds, odd count auto-adds `random` (or eliminates bottom 1 ATP when `trim_byes=true`),
+/// 200-ply draw, 3/1/0 points per win/draw/loss.
+#[allow(clippy::too_many_arguments)]
 pub fn run_swiss_cb(
     base_dir: &Path,
     exclude_csv: &str,
@@ -254,6 +256,7 @@ pub fn run_swiss_cb(
     games_per_match: usize,
     time_ms: u32,
     workers: usize,
+    trim_byes: bool,
     stop: &AtomicBool,
     cb: &mut dyn FnMut(String),
 ) {
@@ -279,10 +282,20 @@ pub fn run_swiss_cb(
         return;
     }
 
-    // 奇數人數自動補 1 隻 random agent
+    // 奇數人數：淘汰末位模式淘汰 ATP 最低 1 位；否則自動補 1 隻 random agent
     let mut added_random = false;
     if participants.len() % 2 == 1 {
-        if let Some((ridx, re)) = ROSTER.iter().enumerate().find(|(_, e)| e.is_random) {
+        if trim_byes && participants.len() >= 3 {
+            let pts_map = crate::atp::get_atp_points_map(base_dir);
+            participants.sort_by_key(|&i| {
+                let k = crate::roster::norm_key(ROSTER[i].key);
+                pts_map.get(&k).copied().unwrap_or(0)
+            });
+            let removed = participants.remove(0);
+            let k = crate::roster::norm_key(ROSTER[removed].key);
+            let p = pts_map.get(&k).copied().unwrap_or(0);
+            cb(format!("[淘汰末位 1 位（＝奇數輪空數）]: {}({}分)", ROSTER[removed].key, p));
+        } else if let Some((ridx, re)) = ROSTER.iter().enumerate().find(|(_, e)| e.is_random) {
             if base_dir.join(re.rel_bin).exists() {
                 participants.push(ridx);
                 added_random = true;

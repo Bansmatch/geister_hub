@@ -128,6 +128,22 @@ pub fn compute_atp_json(base_dir: &Path, window: usize, count_all: bool) -> Stri
     compute_atp_internal(base_dir, window, count_all, false)
 }
 
+/// Returns a map of normalized AI key -> rolling ATP points (latest 12 events).
+pub fn get_atp_points_map(base_dir: &Path) -> HashMap<String, u32> {
+    let j = compute_atp_internal(base_dir, 12, false, false);
+    let mut map = HashMap::new();
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&j) {
+        if let Some(rows) = v["rows"].as_array() {
+            for r in rows {
+                if let (Some(k), Some(pts)) = (r["key"].as_str(), r["pts"].as_u64()) {
+                    map.insert(k.to_string(), pts as u32);
+                }
+            }
+        }
+    }
+    map
+}
+
 fn compute_atp_internal(base_dir: &Path, window: usize, count_all: bool, print_cli: bool) -> String {
     let replay_dir = base_dir.join("棋譜紀錄");
     let mut all_files: Vec<PathBuf> = fs::read_dir(&replay_dir)
