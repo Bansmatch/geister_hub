@@ -656,7 +656,7 @@ impl GeisterApp {
             if let Some(rows) = self.atp_data["rows"].as_array() {
                 for (i, r) in rows.iter().enumerate() {
                     ui.label((i + 1).to_string());
-                    ui.strong(r["key"].as_str().unwrap_or(""));
+                    ui.label(egui::RichText::new(r["key"].as_str().unwrap_or("")).strong().color(egui::Color32::from_rgb(243, 244, 246)));
                     ui.label(egui::RichText::new(r["pts"].as_u64().unwrap_or(0).to_string()).strong().color(egui::Color32::from_rgb(224, 159, 62)));
                     ui.label(r["titles"].as_u64().unwrap_or(0).to_string());
                     ui.label(r["finals"].as_u64().unwrap_or(0).to_string());
@@ -1057,7 +1057,7 @@ impl GeisterApp {
             ui.end_row();
             for e in ROSTER {
                 let ok = self.base_dir.join(e.rel_bin).exists();
-                ui.strong(e.key);
+                ui.label(egui::RichText::new(e.key).strong().color(egui::Color32::from_rgb(243, 244, 246)));
                 ui.label(e.name);
                 ui.label(if e.mode.is_empty() { "UCT" } else { e.mode });
                 ui.colored_label(
@@ -1089,7 +1089,7 @@ impl GeisterApp {
             if let Some(arr) = self.book_data["top_entries"].as_array() {
                 for (i, r) in arr.iter().enumerate() {
                     ui.label((i + 1).to_string());
-                    ui.strong(r["setup"].as_str().unwrap_or(""));
+                    ui.label(egui::RichText::new(r["setup"].as_str().unwrap_or("")).strong().color(egui::Color32::from_rgb(243, 244, 246)));
                     ui.label(egui::RichText::new(r["ply1_move"].as_str().unwrap_or("")).monospace());
                     ui.label(format!("{}-{}-{}", r["w"].as_u64().unwrap_or(0), r["l"].as_u64().unwrap_or(0), r["d"].as_u64().unwrap_or(0)));
                     ui.label(egui::RichText::new(format!("{:.1}%", r["win_rate"].as_f64().unwrap_or(0.0))).strong().color(egui::Color32::from_rgb(224, 159, 62)));
@@ -1222,7 +1222,6 @@ fn setup_style_and_fonts(ctx: &egui::Context) {
     let panel2 = egui::Color32::from_rgb(38, 40, 46);     // #26282e
     let line = egui::Color32::from_rgb(50, 53, 61);       // #32353d
     let text = egui::Color32::from_rgb(230, 231, 235);    // #e6e7eb
-    let muted = egui::Color32::from_rgb(139, 144, 156);   // #8b909c
     let accent = egui::Color32::from_rgb(59, 130, 246);   // #3b82f6
     let hover = egui::Color32::from_rgb(47, 50, 57);      // #2f3239
     let r = egui::Rounding::same(3.0);
@@ -1241,7 +1240,7 @@ fn setup_style_and_fonts(ctx: &egui::Context) {
 
     visuals.widgets.noninteractive.bg_fill = panel;
     visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, line);
-    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, muted);
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, text);
     visuals.widgets.noninteractive.rounding = r;
 
     visuals.widgets.inactive.bg_fill = panel2;
