@@ -391,24 +391,38 @@ impl GeisterApp {
             let st = self.state.lock().unwrap();
             st.logs.join("\n")
         };
-        ui.group(|ui| {
-            ui.strong("即時輸出");
-            egui::ScrollArea::vertical()
-                .id_salt("main_log_scroll")
-                .stick_to_bottom(true)
-                .max_height(300.0)
-                .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&text)
-                                .monospace()
-                                .size(12.0)
-                                .color(egui::Color32::from_rgb(213, 216, 224)),
-                        )
-                        .wrap(),
-                    );
-                });
-        });
+        egui::Frame::none()
+            .fill(egui::Color32::from_rgb(31, 32, 36))
+            .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(50, 53, 61)))
+            .rounding(egui::Rounding::same(3.0))
+            .inner_margin(egui::Margin::same(12.0))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(egui::RichText::new("即時輸出").strong().color(egui::Color32::from_rgb(230, 231, 235)));
+                ui.add_space(6.0);
+                egui::Frame::none()
+                    .fill(egui::Color32::from_rgb(18, 19, 22))
+                    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(50, 53, 61)))
+                    .inner_margin(egui::Margin::same(10.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        egui::ScrollArea::vertical()
+                            .id_salt("main_log_scroll")
+                            .stick_to_bottom(true)
+                            .max_height(280.0)
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&text)
+                                            .monospace()
+                                            .size(12.0)
+                                            .color(egui::Color32::from_rgb(213, 216, 224)),
+                                    )
+                                    .wrap(),
+                                );
+                            });
+                    });
+            });
     }
 
     fn draw_evo_combo(ui: &mut egui::Ui, id: &str, selected: &mut String) {
@@ -452,7 +466,12 @@ impl eframe::App for GeisterApp {
 
         // Top Bar
         egui::TopBottomPanel::top("top_bar")
-            .frame(egui::Frame::none().fill(egui::Color32::from_rgb(28, 29, 33)).inner_margin(egui::Margin::symmetric(14.0, 9.0)))
+            .frame(
+                egui::Frame::none()
+                    .fill(egui::Color32::from_rgb(28, 29, 33))
+                    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(50, 53, 61)))
+                    .inner_margin(egui::Margin::symmetric(14.0, 9.0)),
+            )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("◆ Geister Hub").strong().size(15.0).color(egui::Color32::from_rgb(243, 244, 246)));
@@ -480,7 +499,12 @@ impl eframe::App for GeisterApp {
         // Left Sidebar Navigation
         egui::SidePanel::left("nav_panel")
             .exact_width(195.0)
-            .frame(egui::Frame::none().fill(egui::Color32::from_rgb(31, 32, 36)).inner_margin(egui::Margin::symmetric(0.0, 10.0)))
+            .frame(
+                egui::Frame::none()
+                    .fill(egui::Color32::from_rgb(31, 32, 36))
+                    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(50, 53, 61)))
+                    .inner_margin(egui::Margin::symmetric(0.0, 10.0)),
+            )
             .show(ctx, |ui| {
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
@@ -507,11 +531,25 @@ impl eframe::App for GeisterApp {
                     let active = self.view == v;
                     let fill = if active { egui::Color32::from_rgb(31, 51, 82) } else { egui::Color32::TRANSPARENT };
                     let text_col = if active { egui::Color32::WHITE } else { egui::Color32::from_rgb(201, 204, 212) };
-                    let resp = ui.add_sized(
-                        [195.0, 31.0],
-                        egui::Button::new(egui::RichText::new(label).color(text_col).size(13.0))
-                            .fill(fill)
-                            .stroke(egui::Stroke::NONE),
+                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(195.0, 32.0), egui::Sense::click());
+                    let bg = if active {
+                        fill
+                    } else if resp.hovered() {
+                        egui::Color32::from_rgb(38, 40, 46)
+                    } else {
+                        egui::Color32::TRANSPARENT
+                    };
+                    ui.painter().rect_filled(rect, 0.0, bg);
+                    if active {
+                        let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height()));
+                        ui.painter().rect_filled(bar, 0.0, egui::Color32::from_rgb(59, 130, 246));
+                    }
+                    ui.painter().text(
+                        egui::pos2(rect.min.x + 14.0, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        label,
+                        egui::FontId::proportional(13.0),
+                        text_col,
                     );
                     if resp.clicked() {
                         self.view = v;
@@ -529,7 +567,12 @@ impl eframe::App for GeisterApp {
         // Right Event Pool
         egui::SidePanel::right("events_panel")
             .exact_width(255.0)
-            .frame(egui::Frame::none().fill(egui::Color32::from_rgb(31, 32, 36)).inner_margin(egui::Margin::same(10.0)))
+            .frame(
+                egui::Frame::none()
+                    .fill(egui::Color32::from_rgb(31, 32, 36))
+                    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(50, 53, 61)))
+                    .inner_margin(egui::Margin::same(10.0)),
+            )
             .show(ctx, |ui| {
                 ui.strong("★ 即時戰況池");
                 ui.add_space(6.0);
@@ -1174,9 +1217,51 @@ impl GeisterApp {
 
 fn setup_style_and_fonts(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = egui::Color32::from_rgb(23, 24, 27);
-    visuals.window_fill = egui::Color32::from_rgb(31, 32, 36);
-    visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(38, 40, 46);
+    let bg = egui::Color32::from_rgb(23, 24, 27);         // #17181b
+    let panel = egui::Color32::from_rgb(31, 32, 36);      // #1f2024
+    let panel2 = egui::Color32::from_rgb(38, 40, 46);     // #26282e
+    let line = egui::Color32::from_rgb(50, 53, 61);       // #32353d
+    let text = egui::Color32::from_rgb(230, 231, 235);    // #e6e7eb
+    let muted = egui::Color32::from_rgb(139, 144, 156);   // #8b909c
+    let accent = egui::Color32::from_rgb(59, 130, 246);   // #3b82f6
+    let hover = egui::Color32::from_rgb(47, 50, 57);      // #2f3239
+    let r = egui::Rounding::same(3.0);
+
+    visuals.dark_mode = true;
+    visuals.panel_fill = bg;
+    visuals.window_fill = panel;
+    visuals.extreme_bg_color = egui::Color32::from_rgb(18, 19, 22); // #121316
+    visuals.faint_bg_color = egui::Color32::from_rgb(28, 29, 33);   // #1c1d21
+    visuals.code_bg_color = egui::Color32::from_rgb(18, 19, 22);
+    visuals.override_text_color = Some(text);
+    visuals.selection.bg_fill = accent;
+    visuals.selection.stroke = egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
+    visuals.window_stroke = egui::Stroke::new(1.0_f32, line);
+    visuals.window_rounding = r;
+
+    visuals.widgets.noninteractive.bg_fill = panel;
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, line);
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, muted);
+    visuals.widgets.noninteractive.rounding = r;
+
+    visuals.widgets.inactive.bg_fill = panel2;
+    visuals.widgets.inactive.weak_bg_fill = panel2;
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, line);
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, text);
+    visuals.widgets.inactive.rounding = r;
+
+    visuals.widgets.hovered.bg_fill = hover;
+    visuals.widgets.hovered.weak_bg_fill = hover;
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(86, 91, 103));
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
+    visuals.widgets.hovered.rounding = r;
+
+    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(31, 51, 82); // #1f3352
+    visuals.widgets.active.weak_bg_fill = egui::Color32::from_rgb(31, 51, 82);
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, accent);
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
+    visuals.widgets.active.rounding = r;
+
     ctx.set_visuals(visuals);
 
     // Load macOS system CJK font so Traditional Chinese (`甲乙丙丁戊己庚辛` + UI) renders crisply
