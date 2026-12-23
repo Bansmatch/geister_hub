@@ -103,7 +103,7 @@ pub const ROSTER: &[AiEntry] = &[
     AiEntry { key: "v12", name: "v12 PV 搜尋進化版 (PVS-LMR+Aspiration+PV Ordering)", rel_bin: "v12_PV搜尋進化版/final_v12_ai", mode: "star1", is_random: false },
     AiEntry { key: "v12-b", name: "v12-b 開局庫版 (Star1+OpeningBook v2)", rel_bin: "v12-b_開局庫版/final_v12_b_ai", mode: "star1", is_random: false },
     AiEntry { key: "v13", name: "v13 戰術穩定版 (Adaptive Root PVS+PV Ordering+Escape Guard)", rel_bin: "v13_戰術穩定版/final_v13_ai", mode: "star1", is_random: false },
-    AiEntry { key: "v13-c", name: "v13-c S級開局庫版 (OpeningBook v3)", rel_bin: "v13-c_S級開局庫版/final_v13_c_ai", mode: "star1", is_random: false },
+    AiEntry { key: "v13-b", name: "v13-b 開局庫版 (Star1+OpeningBook v2)", rel_bin: "v13-b_開局庫版/final_v13_b_ai", mode: "star1", is_random: false },
     AiEntry { key: "v14(uctv2)", name: "v14(uctv2) 純 MCTS 最強版 (PUCT-RAVE+貝氏加權)", rel_bin: "v14_uctv2/v14_uctv2_ai", mode: "", is_random: false },
     AiEntry { key: "v14-b", name: "v14-b 開局庫版 (PUCT-RAVE+OpeningBook v2)", rel_bin: "v14-b_開局庫版/v14_b_uctv2_ai", mode: "", is_random: false },
     AiEntry { key: "v15", name: "v15 CPW 完全體 (OpeningBook v2+45s動態控時)", rel_bin: "v15_CPW完全體/final_v15_ai", mode: "star1", is_random: false },
@@ -111,7 +111,7 @@ pub const ROSTER: &[AiEntry] = &[
     AiEntry { key: "v15-b", name: "v15-b S級開局庫版 (Book v3+retreat0.40+45s)", rel_bin: "v15-b_S級開局庫版/final_v15_b_ai", mode: "star1", is_random: false },
     AiEntry { key: "v16", name: "v16 UCT-CPW 完全體 (PUCT+ProgWiden+ProgBias)", rel_bin: "v16_UCT完全體/v16_uct_ai", mode: "", is_random: false },
     AiEntry { key: "v16-b", name: "v16-b 開局庫版 (UCT-CPW+OpeningBook v2)", rel_bin: "v16-b_開局庫版/v16_b_uct_ai", mode: "", is_random: false },
-    AiEntry { key: "v17", name: "v17 開局庫版 (原v13-b, Star1+OpeningBook v2)", rel_bin: "v17_開局庫版/final_v17_ai", mode: "star1", is_random: false },
+    AiEntry { key: "v17", name: "v17 S級開局庫版 (原v13-c, OpeningBook v3)", rel_bin: "v17_S級開局庫版/final_v17_ai", mode: "star1", is_random: false },
     AiEntry { key: "uct", name: "HW2 UCT", rel_bin: "hw2_ai", mode: "", is_random: false },
     AiEntry { key: "random", name: "官方 Random 範本", rel_bin: "random_ai", mode: "", is_random: true },
 ];
