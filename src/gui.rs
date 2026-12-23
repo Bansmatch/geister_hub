@@ -92,6 +92,7 @@ pub struct GeisterApp {
 
     // Event panel filter
     ev_filter: String,
+    atp_top_n: usize,
 
     // ATP data
     atp_window: usize,
@@ -184,6 +185,7 @@ impl GeisterApp {
             view: View::Atp,
             workers,
             ev_filter: "全部".into(),
+            atp_top_n: 5,
             atp_window: 12,
             atp_all: false,
             excl_ko: default_excl.clone(),
@@ -357,7 +359,7 @@ impl GeisterApp {
         ui.add_space(8.0);
     }
 
-    fn draw_excl_picker(ui: &mut egui::Ui, set: &mut HashSet<String>, atp_data: &Value) {
+    fn draw_excl_picker(ui: &mut egui::Ui, set: &mut HashSet<String>, atp_data: &Value, top_n: &mut usize) {
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("點擊切換參賽/排除（紅色刪除線＝排除）：").small().color(egui::Color32::from_rgb(184, 190, 201)));
             if ui.small_button("預設排除").clicked() {
@@ -369,14 +371,17 @@ impl GeisterApp {
             if ui.small_button("全部參賽").clicked() {
                 set.clear();
             }
-            if ui.small_button("只留主力 (ATP前5)").clicked() {
+            ui.label(egui::RichText::new("ATP前").small().color(egui::Color32::from_rgb(184, 190, 201)));
+            ui.add(egui::DragValue::new(top_n).range(2..=25));
+            if ui.small_button("名").clicked() {
+                let n = *top_n;
                 let mut keep: Vec<String> = atp_data["rows"]
                     .as_array()
                     .map(|rows| {
                         rows.iter()
                             .filter_map(|r| r["key"].as_str())
                             .filter(|k| *k != "uct" && *k != "random")
-                            .take(5)
+                            .take(n)
                             .map(|s| s.to_string())
                             .collect()
                     })
@@ -384,6 +389,7 @@ impl GeisterApp {
                 if keep.len() < 2 {
                     keep = ["v15", "v13", "v10", "v16", "v14(uctv2)"]
                         .iter()
+                        .take(n)
                         .map(|s| s.to_string())
                         .collect();
                 }
@@ -727,7 +733,7 @@ impl GeisterApp {
     fn render_ko(&mut self, ui: &mut egui::Ui) {
         Self::draw_heading(ui, "2. 隨機抽籤淘汰賽", Some("完賽後自動寫入棋譜並結算 ATP 積分"));
         Self::card(ui, |ui| {
-            Self::draw_excl_picker(ui, &mut self.excl_ko, &self.atp_data);
+            Self::draw_excl_picker(ui, &mut self.excl_ko, &self.atp_data, &mut self.atp_top_n);
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.label("每場局數:");
@@ -1208,7 +1214,7 @@ impl GeisterApp {
     fn render_league(&mut self, ui: &mut egui::Ui) {
         Self::draw_heading(ui, "10. 巡迴循環聯賽", Some("完賽後自動寫入 league_*.txt 並結算 ATP 積分"));
         Self::card(ui, |ui| {
-            Self::draw_excl_picker(ui, &mut self.excl_lg, &self.atp_data);
+            Self::draw_excl_picker(ui, &mut self.excl_lg, &self.atp_data, &mut self.atp_top_n);
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.label("每組局數:");
@@ -1289,7 +1295,7 @@ impl GeisterApp {
     fn render_swiss(&mut self, ui: &mut egui::Ui) {
         Self::draw_heading(ui, "12. 瑞士制正式模擬賽", Some("4/5 輪、奇數補 random、20 局/輪、45s/局（≈450ms/步）、200 步和局、勝3/和1/敗0，完賽自動結算 ATP"));
         Self::card(ui, |ui| {
-            Self::draw_excl_picker(ui, &mut self.excl_sw, &self.atp_data);
+            Self::draw_excl_picker(ui, &mut self.excl_sw, &self.atp_data, &mut self.atp_top_n);
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 ui.label("輪數:");
