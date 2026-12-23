@@ -1408,33 +1408,38 @@ impl GeisterApp {
         ui.label(format!("已掃描 {} 份棋譜 ｜ 共 {} 局", self.analytics_data["files"].as_u64().unwrap_or(0), self.analytics_data["totalGames"].as_u64().unwrap_or(0)));
         ui.add_space(8.0);
         Self::card(ui, |ui| {
-            ui.columns(4, |cols| {
+            ui.columns(2, |cols| {
                 cols[0].label(egui::RichText::new("結束原因分佈").strong().color(egui::Color32::from_rgb(255, 255, 255)));
                 cols[0].add_space(4.0);
                 if let Some(arr) = self.analytics_data["reasons"].as_array() {
                     for r in arr {
-                        cols[0].label(egui::RichText::new(format!("• {}: {}", r["reason"].as_str().unwrap_or(""), r["count"].as_u64().unwrap_or(0))).color(egui::Color32::from_rgb(230, 231, 235)));
+                        cols[0].label(egui::RichText::new(format!("• {} : {}", r["reason"].as_str().unwrap_or(""), r["count"].as_u64().unwrap_or(0))).color(egui::Color32::from_rgb(230, 231, 235)));
                     }
                 }
-                cols[1].label(egui::RichText::new("常見紅鬼佈陣勝率").strong().color(egui::Color32::from_rgb(255, 255, 255)));
+                cols[1].label(egui::RichText::new("高頻開局第 1 步").strong().color(egui::Color32::from_rgb(255, 255, 255)));
                 cols[1].add_space(4.0);
-                if let Some(arr) = self.analytics_data["setups"].as_array() {
-                    for r in arr {
-                        cols[1].label(egui::RichText::new(format!("• {} : {}W-{}L ({:.1}%)", r["setup"].as_str().unwrap_or(""), r["w"].as_u64().unwrap_or(0), r["l"].as_u64().unwrap_or(0), r["wr"].as_f64().unwrap_or(0.0))).color(egui::Color32::from_rgb(230, 231, 235)));
-                    }
-                }
-                cols[2].label(egui::RichText::new("高頻開局第 1 步").strong().color(egui::Color32::from_rgb(255, 255, 255)));
-                cols[2].add_space(4.0);
                 if let Some(arr) = self.analytics_data["firstMoves"].as_array() {
                     for r in arr {
-                        cols[2].label(egui::RichText::new(format!("• {} : {} 次", r["move"].as_str().unwrap_or(""), r["count"].as_u64().unwrap_or(0))).color(egui::Color32::from_rgb(230, 231, 235)));
+                        cols[1].label(egui::RichText::new(format!("• {} : {} 次", r["move"].as_str().unwrap_or(""), r["count"].as_u64().unwrap_or(0))).color(egui::Color32::from_rgb(230, 231, 235)));
                     }
                 }
-                cols[3].label(egui::RichText::new("最佳開局＋第一手").strong().color(egui::Color32::from_rgb(255, 255, 255)));
-                cols[3].add_space(4.0);
+            });
+        });
+        ui.add_space(10.0);
+        Self::card(ui, |ui| {
+            ui.columns(2, |cols| {
+                cols[0].label(egui::RichText::new("常見紅鬼佈陣勝率").strong().color(egui::Color32::from_rgb(255, 255, 255)));
+                cols[0].add_space(4.0);
+                if let Some(arr) = self.analytics_data["setups"].as_array() {
+                    for r in arr {
+                        cols[0].label(egui::RichText::new(format!("• {} : {}W-{}L ({:.1}%)", r["setup"].as_str().unwrap_or(""), r["w"].as_u64().unwrap_or(0), r["l"].as_u64().unwrap_or(0), r["wr"].as_f64().unwrap_or(0.0))).color(egui::Color32::from_rgb(230, 231, 235)));
+                    }
+                }
+                cols[1].label(egui::RichText::new("最佳開局＋第一手").strong().color(egui::Color32::from_rgb(255, 255, 255)));
+                cols[1].add_space(4.0);
                 if let Some(arr) = self.live_book_data["entries"].as_array() {
                     for r in arr {
-                        cols[3].label(egui::RichText::new(format!(
+                        cols[1].label(egui::RichText::new(format!(
                             "• {} + {} : {}W-{}L ({:.1}%)",
                             r["setup"].as_str().unwrap_or(""),
                             r["ply1_move"].as_str().unwrap_or(""),
