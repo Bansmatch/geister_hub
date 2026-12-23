@@ -1291,6 +1291,61 @@ impl GeisterApp {
         ui.add_space(4.0);
         ui.separator();
         ui.add_space(8.0);
+
+        // ★ 目前最強開局佈陣與第一手推薦卡（讀動態開局庫第 1 名，若無則讀靜態第 1 名）
+        let best_entry = self.live_book_data["entries"]
+            .as_array()
+            .and_then(|a| a.first())
+            .or_else(|| self.book_data["top_entries"].as_array().and_then(|a| a.first()));
+        if let Some(best) = best_entry {
+            let b_setup = best["setup"].as_str().unwrap_or("ABEF");
+            let b_mv = best["ply1_move"].as_str().unwrap_or("B,NORTH");
+            let b_wr = best["win_rate"].as_f64().unwrap_or(0.0);
+            let b_w = best["w"].as_u64().unwrap_or(0);
+            let b_l = best["l"].as_u64().unwrap_or(0);
+            let b_d = best["d"].as_u64().unwrap_or(0);
+            let b_avg = best["avg_plies"].as_f64().unwrap_or(0.0);
+            let b_piece = b_mv.chars().next().unwrap_or('B');
+            Self::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new("★ 目前最佳開局佈陣與第一手").strong().color(egui::Color32::from_rgb(224, 159, 62)));
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(format!("佈陣：{}", b_setup)).strong().size(18.0).color(egui::Color32::WHITE));
+                            ui.add_space(12.0);
+                            ui.label(egui::RichText::new(format!("第一手：{}", b_mv)).strong().size(18.0).color(egui::Color32::from_rgb(126, 224, 163)));
+                        });
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new(format!("實戰戰績：{}W - {}L - {}D（勝率 {:.1}% ｜ 平均 {:.1} 步）", b_w, b_l, b_d, b_wr, b_avg)).color(egui::Color32::from_rgb(200, 205, 215)));
+                    });
+                    ui.add_space(28.0);
+                    // 2x4 迷你初始佈陣示意（標示紅/藍與第一手箭頭）
+                    let cell = 34.0;
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(cell * 4.0, cell * 2.0), egui::Sense::hover());
+                    let painter = ui.painter_at(rect);
+                    for row in 0..2 {
+                        for col in 0..4 {
+                            let idx = row * 4 + col;
+                            let ch = (b'A' + idx as u8) as char;
+                            let is_red = b_setup.contains(ch);
+                            let is_first = ch == b_piece;
+                            let center = rect.min + egui::vec2((col as f32 + 0.5) * cell, (row as f32 + 0.5) * cell);
+                            let fill = if is_red { egui::Color32::from_rgb(220, 38, 38) } else { egui::Color32::from_rgb(37, 99, 235) };
+                            let stroke_col = if is_first { egui::Color32::from_rgb(126, 224, 163) } else { egui::Color32::from_rgb(210, 215, 225) };
+                            painter.circle_filled(center, 13.0, fill);
+                            painter.circle_stroke(center, 13.0, egui::Stroke::new(if is_first { 2.5_f32 } else { 1.0_f32 }, stroke_col));
+                            painter.text(center, egui::Align2::CENTER_CENTER, ch.to_string(), egui::FontId::proportional(13.0), egui::Color32::WHITE);
+                            if is_first {
+                                painter.text(center + egui::vec2(0.0, -19.0), egui::Align2::CENTER_CENTER, "▲", egui::FontId::proportional(10.0), egui::Color32::from_rgb(126, 224, 163));
+                            }
+                        }
+                    }
+                });
+            });
+            ui.add_space(10.0);
+        }
+
         if self.book_data.is_null() {
             ui.label("尚未找到 開局庫/opening_book.json");
             return;
