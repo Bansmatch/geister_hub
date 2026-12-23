@@ -1161,7 +1161,32 @@ impl GeisterApp {
                 ui.label("名稱:");
                 ui.add(egui::TextEdit::singleline(&mut self.new_ai_name).hint_text("顯示名稱").desired_width(130.0));
                 ui.label("執行檔路徑:");
-                ui.add(egui::TextEdit::singleline(&mut self.new_ai_bin).hint_text("相對 hw2/ 或完整路徑").desired_width(240.0));
+                ui.add(egui::TextEdit::singleline(&mut self.new_ai_bin).hint_text("相對 hw2/ 或完整路徑").desired_width(210.0));
+                if ui.button("選擇檔案...").clicked() {
+                    let out = std::process::Command::new("osascript")
+                        .args([
+                            "-e",
+                            "POSIX path of (choose file with prompt \"選擇 Geister AI 執行檔\")",
+                        ])
+                        .output();
+                    if let Ok(o) = out {
+                        if o.status.success() {
+                            let picked = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                            if !picked.is_empty() {
+                                if self.new_ai_key.trim().is_empty() {
+                                    if let Some(stem) = Path::new(&picked).file_stem().and_then(|s| s.to_str()) {
+                                        self.new_ai_key = stem.to_string();
+                                        if self.new_ai_name.trim().is_empty() {
+                                            self.new_ai_name = stem.to_string();
+                                        }
+                                    }
+                                }
+                                self.new_ai_bin = picked;
+                                self.new_ai_msg = "已選取檔案，確認模式後點「加入 AI」".into();
+                            }
+                        }
+                    }
+                }
                 ui.label("模式:");
                 egui::ComboBox::from_id_salt("new_ai_mode").selected_text(if self.new_ai_mode.is_empty() { "UCT" } else { &self.new_ai_mode }).show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.new_ai_mode, "star1".into(), "star1");
