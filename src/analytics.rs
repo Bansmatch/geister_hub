@@ -287,6 +287,9 @@ pub fn run_league_cb(
         return;
     }
 
+    let mut rng = crate::rng::Rng::from_entropy();
+    rng.shuffle(&mut participants);
+
     let t0 = Instant::now();
     let total_pairs = participants.len() * (participants.len() - 1) / 2;
     let mut header_logs = vec![
@@ -414,6 +417,9 @@ pub fn run_swiss_cb(
         }
     }
 
+    let mut rng = crate::rng::Rng::from_entropy();
+    rng.shuffle(&mut participants);
+
     let t0 = Instant::now();
     let mut header_logs = vec![
         "=== Geister 瑞士制正式模擬賽 ===".to_string(),
@@ -446,8 +452,10 @@ pub fn run_swiss_cb(
             cb("⏹ 已手動停止瑞士制模擬賽。".into());
             return;
         }
-        // Sort by Swiss points descending (tie-break: wins desc, losses asc)
+        // Shuffle first so tied players (including all of Round 1) are paired randomly;
+        // stable sort preserves random order inside each equal-point group.
         let mut order = participants.clone();
+        rng.shuffle(&mut order);
         order.sort_by(|a, b| {
             let pa = pts[a];
             let pb = pts[b];
