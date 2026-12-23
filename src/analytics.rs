@@ -42,15 +42,15 @@ pub fn compute_analytics_json(base_dir: &Path) -> String {
                 p1_set.clear();
                 p2_set.clear();
                 got_ply1 = false;
-                if let Some(win_part) = s.split("Winner=").nth(1) {
+                if let Some(win_part) = s.trim_end_matches('-').trim().split("Winner=").nth(1) {
                     if win_part.starts_with("和局") {
                         cur_winner = 0;
                     } else if let Some(p1_part) = s.split("P1=").nth(1) {
                         let p1_name = p1_part.split(" vs ").next().unwrap_or("").trim();
-                        let win_name = win_part.split(" (").next().unwrap_or("").trim();
+                        let win_name = win_part.rsplit_once(" (").map(|x| x.0).unwrap_or(win_part).trim();
                         cur_winner = if win_name == p1_name { 1 } else { 2 };
                     }
-                    if let Some(paren) = win_part.rsplit('(').next() {
+                    if let Some((_, paren)) = win_part.rsplit_once('(') {
                         let reason = paren.split(',').next().unwrap_or("").trim().trim_end_matches(')');
                         if !reason.is_empty() {
                             *reasons.entry(reason.to_string()).or_insert(0) += 1;
@@ -186,16 +186,16 @@ pub fn compute_live_opening_book_json(base_dir: &Path) -> String {
                 cur_plies = 0;
                 p1_set.clear();
                 p1_mv.clear();
-                if let Some(win_part) = s.split("Winner=").nth(1) {
+                if let Some(win_part) = s.trim_end_matches('-').trim().split("Winner=").nth(1) {
                     if win_part.starts_with("和局") {
                         cur_winner = 0;
                     } else if let Some(p1_part) = s.split("P1=").nth(1) {
                         let p1_name = p1_part.split(" vs ").next().unwrap_or("").trim();
-                        let win_name = win_part.split(" (").next().unwrap_or("").trim();
+                        let win_name = win_part.rsplit_once(" (").map(|x| x.0).unwrap_or(win_part).trim();
                         cur_winner = if win_name == p1_name { 1 } else { 2 };
                     }
-                    if let Some(paren) = win_part.rsplit('(').next() {
-                        let inner = paren.trim_end_matches(')');
+                    if let Some((_, paren)) = win_part.rsplit_once('(') {
+                        let inner = paren.trim().trim_end_matches(')');
                         let mut parts = inner.split(',');
                         cur_reason = parts.next().unwrap_or("").trim().to_string();
                         if let Some(pl_s) = parts.next() {
