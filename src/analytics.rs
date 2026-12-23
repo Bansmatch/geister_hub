@@ -132,6 +132,130 @@ pub fn compute_analytics_json(base_dir: &Path) -> String {
     )
 }
 
+/// Scans ALL replays in `棋譜紀錄/` and builds a live auto-updating opening book
+/// ranked by decisive win rate of `(setup, ply1_move)` (P1 opening), saving `開局庫/live_opening_book.json`.
+pub fn compute_live_opening_book_json(base_dir: &Path) -> String {
+    let replay_dir = base_dir.join("棋譜紀錄");
+    let mut files: Vec<_> = fs::read_dir(&replay_dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("txt"))
+        .collect();
+    files.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+
+    // (setup, ply1_move) -> (wins, losses, draws, total_plies, esc_w, blue_w, red_w)
+    let mut stats: HashMap<(String, String), (usize, usize, usize, usize, usize, usize, usize)> = HashMap::new();
+    let mut total_games = 0usize;
+
+    for path in &files {
+        let Ok(text) = fs::read_to_string(path) else { continue };
+        let mut cur_winner = 0u8;
+        let mut cur_reason = String::new();
+        let mut cur_plies = 0usize;
+        let mut p1_set = String::new();
+        let mut p1_mv = String::new();
+
+        let flush = |stats: &mut HashMap<(String, String), (usize, usize, usize, usize, usize, usize, usize)>,
+                     p1_set: &str, p1_mv: &str, w: u8, rsn: &str, pl: usize| {
+            if p1_set.len() == 4 && !p1_mv.is_empty() {
+                let e = stats.entry((p1_set.to_string(), p1_mv.to_string())).or_default();
+                e.3 += pl;
+                match w {
+                    1 => {
+                        e.0 += 1;
+                        if rsn.contains("ChessEscape") { e.4 += 1; }
+                        else if rsn.contains("NoBlueGhost") { e.5 += 1; }
+                        else if rsn.contains("NoRedGhost") { e.6 += 1; }
+                    }
+                    2 => e.1 += 1,
+                    _ => e.2 += 1,
+                }
+            }
+        };
+
+        for raw in text.lines() {
+            let s = raw.trim();
+            if s.starts_with("--- Game ") || s.starts_with("--- [加賽 ") {
+                flush(&mut stats, &p1_set, &p1_mv, cur_winner, &cur_reason, cur_plies);
+                total_games += 1;
+                cur_winner = 0;
+                cur_reason.clear();
+                cur_plies = 0;
+                p1_set.clear();
+                p1_mv.clear();
+                if let Some(win_part) = s.split("Winner=").nth(1) {
+                    if win_part.starts_with("和局") {
+                        cur_winner = 0;
+                    } else if let Some(p1_part) = s.split("P1=").nth(1) {
+                        let p1_name = p1_part.split(" vs ").next().unwrap_or("").trim();
+                        let win_name = win_part.split(" (").next().unwrap_or("").trim();
+                        cur_winner = if win_name == p1_name { 1 } else { 2 };
+                    }
+                    if let Some(paren) = win_part.rsplit('(').next() {
+                        let inner = paren.trim_end_matches(')');
+                        let mut parts = inner.split(',');
+                        cur_reason = parts.next().unwrap_or("").trim().to_string();
+                        if let Some(pl_s) = parts.next() {
+                            cur_plies = pl_s.trim().trim_end_matches("步").parse().unwrap_or(0);
+                        }
+                    }
+                }
+            } else if s.starts_with("SET P1(red)=") {
+                if let Some(first) = s.split('|').next() {
+                    if let Some(v) = first.trim().strip_prefix("SET P1(red)=") {
+                        p1_set = v.trim().to_string();
+                    }
+                }
+            } else if p1_mv.is_empty() && s.starts_with("Ply 1: P1 ") {
+                p1_mv = s["Ply 1: P1 ".len()..].split_whitespace().next().unwrap_or("").to_string();
+            }
+        }
+        flush(&mut stats, &p1_set, &p1_mv, cur_winner, &cur_reason, cur_plies);
+    }
+
+    let mut rows: Vec<_> = stats
+        .into_iter()
+        .filter(|(_, v)| v.0 + v.1 >= 10)
+        .collect();
+    rows.sort_by(|a, b| {
+        let ra = a.1 .0 as f64 / (a.1 .0 + a.1 .1) as f64;
+        let rb = b.1 .0 as f64 / (b.1 .0 + b.1 .1) as f64;
+        rb.partial_cmp(&ra)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| (b.1 .0 + b.1 .1).cmp(&(a.1 .0 + a.1 .1)))
+    });
+
+    let entries_json: Vec<String> = rows
+        .iter()
+        .take(12)
+        .map(|((setup, mv), (w, l, d, tot_pl, esc, bw, rw))| {
+            let dec = w + l;
+            let games = w + l + d;
+            let wr = if dec > 0 { *w as f64 / dec as f64 * 100.0 } else { 0.0 };
+            let avg_pl = if games > 0 { *tot_pl as f64 / games as f64 } else { 0.0 };
+            format!(
+                "{{\"setup\":\"{}\",\"ply1_move\":\"{}\",\"w\":{},\"l\":{},\"d\":{},\"win_rate\":{:.2},\"avg_plies\":{:.1},\"esc\":{},\"blue\":{},\"red\":{}}}",
+                json_escape(setup), json_escape(mv), w, l, d, wr, avg_pl, esc, bw, rw
+            )
+        })
+        .collect();
+
+    let json = format!(
+        "{{\"updated_at\":\"{}\",\"files\":{},\"total_games\":{},\"entries\":[{}]}}",
+        timestamp_human(),
+        files.len(),
+        total_games,
+        entries_json.join(",")
+    );
+    let book_dir = base_dir.join("開局庫");
+    let _ = fs::create_dir_all(&book_dir);
+    let _ = fs::write(book_dir.join("live_opening_book.json"), &json);
+    json
+}
+
 pub fn run_league_cb(
     base_dir: &Path,
     exclude_csv: &str,

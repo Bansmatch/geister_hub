@@ -1,6 +1,6 @@
 //! Pure Native Rust Desktop GUI using eframe/egui (zero HTTP server, zero 127.0.0.1!).
 
-use crate::analytics::{compute_analytics_json, run_league_cb, run_swiss_cb};
+use crate::analytics::{compute_analytics_json, compute_live_opening_book_json, run_league_cb, run_swiss_cb};
 use crate::arena::{count_wld, play_series};
 use crate::atp::compute_atp_json;
 use crate::evolve::{run_co_evolution_cb, run_fine_tune_cb, run_self_evolution_cb, timestamp_tag};
@@ -45,6 +45,7 @@ struct SharedState {
     logs: Vec<String>,
     events: Vec<(String, String, String)>, // (kind, title, detail)
     need_atp_refresh: bool,
+    need_book_refresh: bool,
 }
 
 impl SharedState {
@@ -99,6 +100,7 @@ pub struct GeisterApp {
 
     // Opening book & analytics
     book_data: Value,
+    live_book_data: Value,
     analytics_data: Value,
 
     // Exclude chip states
@@ -163,6 +165,7 @@ impl GeisterApp {
         let mut app = Self {
             atp_data: Value::Null,
             book_data: Value::Null,
+            live_book_data: Value::Null,
             analytics_data: Value::Null,
             state: Arc::new(Mutex::new(SharedState {
                 running: false,
@@ -174,6 +177,7 @@ impl GeisterApp {
                     format!("工作目錄：{}", base_dir.display()),
                 )],
                 need_atp_refresh: false,
+                need_book_refresh: false,
             })),
             stop_flag: Arc::new(AtomicBool::new(false)),
             base_dir,
@@ -234,6 +238,8 @@ impl GeisterApp {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or(Value::Null);
+        let j = compute_live_opening_book_json(&self.base_dir);
+        self.live_book_data = serde_json::from_str(&j).unwrap_or(Value::Null);
     }
 
     fn reload_analytics(&mut self) {
@@ -461,14 +467,19 @@ impl GeisterApp {
 
 impl eframe::App for GeisterApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let (running, task_name, need_atp) = {
+        let (running, task_name, need_atp, need_book) = {
             let mut st = self.state.lock().unwrap();
             let flag = st.need_atp_refresh;
+            let bflag = st.need_book_refresh;
             st.need_atp_refresh = false;
-            (st.running, st.task_name.clone(), flag)
+            st.need_book_refresh = false;
+            (st.running, st.task_name.clone(), flag, bflag)
         };
         if need_atp {
             self.reload_atp();
+        }
+        if need_book {
+            self.reload_book();
         }
         if running {
             ctx.request_repaint_after(Duration::from_millis(250));
@@ -723,9 +734,11 @@ impl GeisterApp {
                         run_knockout_cb(&bd, &excl, games, ms, workers, false, false, &sf, &mut cb);
                         if !sf.load(Ordering::SeqCst) {
                             let _ = compute_atp_json(&bd, 12, false);
+                            let _ = compute_live_opening_book_json(&bd);
                             let mut s = st.lock().unwrap();
                             s.need_atp_refresh = true;
-                            s.push_log("✓ ATP 滾動積分已自動結算".into());
+                            s.need_book_refresh = true;
+                            s.push_log("✓ ATP 滾動積分與動態開局庫已自動更新".into());
                         }
                     });
                 }
@@ -894,6 +907,8 @@ impl GeisterApp {
                         let mut s = st.lock().unwrap();
                         s.push_log(summary.clone());
                         s.push_event("對戰", format!("{} vs {}", e1.key, e2.key), summary);
+                        let _ = compute_live_opening_book_json(&bd);
+                        s.need_book_refresh = true;
                     });
                 }
             });
@@ -1137,6 +1152,41 @@ impl GeisterApp {
                 }
             });
         });
+
+        ui.add_space(14.0);
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("動態開局庫（隨比賽自動更新）").strong().size(16.0).color(egui::Color32::from_rgb(243, 244, 246)));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("↻ 立即重算").clicked() {
+                    self.reload_book();
+                }
+            });
+        });
+        let l_files = self.live_book_data["files"].as_u64().unwrap_or(0);
+        let l_games = self.live_book_data["total_games"].as_u64().unwrap_or(0);
+        let l_time = self.live_book_data["updated_at"].as_str().unwrap_or("—");
+        ui.label(egui::RichText::new(format!("掃描 {} 份棋譜 ｜ 共 {} 局 ｜ 更新：{} ｜ 已存 開局庫/live_opening_book.json（至少 10 局樣本）", l_files, l_games, l_time)).small().color(egui::Color32::from_rgb(184, 190, 201)));
+        ui.add_space(6.0);
+        Self::card(ui, |ui| {
+            egui::Grid::new("live_book_grid").striped(true).spacing([22.0, 8.0]).show(ui, |ui| {
+                for h in ["#", "佈陣", "第 1 步", "戰績", "勝率", "均步", "逃脫/吃藍/誘吃紅"] {
+                    ui.label(egui::RichText::new(h).strong().color(egui::Color32::from_rgb(196, 201, 210)));
+                }
+                ui.end_row();
+                if let Some(arr) = self.live_book_data["entries"].as_array() {
+                    for (i, r) in arr.iter().enumerate() {
+                        ui.label(egui::RichText::new((i + 1).to_string()).color(egui::Color32::from_rgb(230, 231, 235)));
+                        ui.label(egui::RichText::new(r["setup"].as_str().unwrap_or("")).strong().color(egui::Color32::from_rgb(255, 255, 255)));
+                        ui.label(egui::RichText::new(r["ply1_move"].as_str().unwrap_or("")).monospace().color(egui::Color32::from_rgb(126, 224, 163)));
+                        ui.label(egui::RichText::new(format!("{}-{}-{}", r["w"].as_u64().unwrap_or(0), r["l"].as_u64().unwrap_or(0), r["d"].as_u64().unwrap_or(0))).color(egui::Color32::from_rgb(230, 231, 235)));
+                        ui.label(egui::RichText::new(format!("{:.1}%", r["win_rate"].as_f64().unwrap_or(0.0))).strong().color(egui::Color32::from_rgb(224, 159, 62)));
+                        ui.label(egui::RichText::new(format!("{:.1}", r["avg_plies"].as_f64().unwrap_or(0.0))).color(egui::Color32::from_rgb(230, 231, 235)));
+                        ui.label(egui::RichText::new(format!("{}/{}/{}", r["esc"].as_u64().unwrap_or(0), r["blue"].as_u64().unwrap_or(0), r["red"].as_u64().unwrap_or(0))).color(egui::Color32::from_rgb(200, 205, 215)));
+                        ui.end_row();
+                    }
+                }
+            });
+        });
     }
 
     fn render_league(&mut self, ui: &mut egui::Ui) {
@@ -1165,9 +1215,11 @@ impl GeisterApp {
                         run_league_cb(&bd, &excl, games, ms, workers, &sf, &mut cb);
                         if !sf.load(Ordering::SeqCst) {
                             let _ = compute_atp_json(&bd, 12, false);
+                            let _ = compute_live_opening_book_json(&bd);
                             let mut s = st.lock().unwrap();
                             s.need_atp_refresh = true;
-                            s.push_log("✓ ATP 滾動積分已自動結算".into());
+                            s.need_book_refresh = true;
+                            s.push_log("✓ ATP 滾動積分與動態開局庫已自動更新".into());
                         }
                     });
                 }
@@ -1246,9 +1298,11 @@ impl GeisterApp {
                         run_swiss_cb(&bd, &excl, rounds, games, ms, workers, &sf, &mut cb);
                         if !sf.load(Ordering::SeqCst) {
                             let _ = compute_atp_json(&bd, 12, false);
+                            let _ = compute_live_opening_book_json(&bd);
                             let mut s = st.lock().unwrap();
                             s.need_atp_refresh = true;
-                            s.push_log("✓ ATP 滾動積分已自動結算".into());
+                            s.need_book_refresh = true;
+                            s.push_log("✓ ATP 滾動積分與動態開局庫已自動更新".into());
                         }
                     });
                 }
