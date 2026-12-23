@@ -13,6 +13,76 @@ pub struct AiEntry {
     pub is_random: bool,
 }
 
+#[derive(Clone)]
+pub struct CustomAi {
+    pub key: String,
+    pub name: String,
+    pub bin: String,  // relative to base_dir or absolute path
+    pub mode: String, // "star1", "star2", "star0", or ""
+}
+
+impl CustomAi {
+    pub fn to_cmd(&self, base_dir: &Path, time_ms: u32) -> AiCmd {
+        let p = Path::new(&self.bin);
+        let bin = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            base_dir.join(p)
+        };
+        let mut args = Vec::new();
+        if !self.mode.is_empty() {
+            args.push(self.mode.clone());
+        }
+        args.push(time_ms.to_string());
+        AiCmd { bin, args }
+    }
+
+    pub fn exists(&self, base_dir: &Path) -> bool {
+        let p = Path::new(&self.bin);
+        if p.is_absolute() {
+            p.exists()
+        } else {
+            base_dir.join(p).exists()
+        }
+    }
+}
+
+pub fn load_custom_ais(base_dir: &Path) -> Vec<CustomAi> {
+    let path = base_dir.join("custom_ais.json");
+    let Ok(text) = fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let Ok(serde_json::Value::Array(arr)) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    arr.into_iter()
+        .filter_map(|v| {
+            Some(CustomAi {
+                key: v["key"].as_str()?.to_string(),
+                name: v["name"].as_str().unwrap_or("").to_string(),
+                bin: v["bin"].as_str()?.to_string(),
+                mode: v["mode"].as_str().unwrap_or("").to_string(),
+            })
+        })
+        .collect()
+}
+
+pub fn save_custom_ais(base_dir: &Path, list: &[CustomAi]) -> std::io::Result<()> {
+    let arr: Vec<serde_json::Value> = list
+        .iter()
+        .map(|a| {
+            serde_json::json!({
+                "key": a.key,
+                "name": a.name,
+                "bin": a.bin,
+                "mode": a.mode,
+            })
+        })
+        .collect();
+    let content = serde_json::to_string_pretty(&arr).unwrap_or_else(|_| "[]".into());
+    fs::write(base_dir.join("custom_ais.json"), content)
+}
+
 pub const ROSTER: &[AiEntry] = &[
     AiEntry { key: "v0", name: "v0 初始基準版 (Star1)", rel_bin: "v0_初始版/final_v0_ai", mode: "star1", is_random: false },
     AiEntry { key: "v1", name: "v1 平衡進化版 (正式版)", rel_bin: "final_ai", mode: "star1", is_random: false },

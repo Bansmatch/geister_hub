@@ -5,7 +5,7 @@ use crate::arena::{count_wld, play_series};
 use crate::atp::compute_atp_json;
 use crate::evolve::{run_co_evolution_cb, run_fine_tune_cb, run_self_evolution_cb, timestamp_tag};
 use crate::replay::{list_replay_files, parse_games_json};
-use crate::roster::{find_ai, find_evolvable, AiCmd, EVOLVABLES, ROSTER};
+use crate::roster::{find_ai, find_evolvable, load_custom_ais, save_custom_ais, AiCmd, CustomAi, EVOLVABLES, ROSTER};
 use crate::tournament::run_knockout_cb;
 use eframe::egui;
 use serde_json::Value;
@@ -143,6 +143,14 @@ pub struct GeisterApp {
     m_games: usize,
     m_ms: u32,
 
+    // Custom local AIs
+    custom_ais: Vec<CustomAi>,
+    new_ai_key: String,
+    new_ai_name: String,
+    new_ai_bin: String,
+    new_ai_mode: String,
+    new_ai_msg: String,
+
     // Replay viewer state
     replay_files: Vec<String>,
     sel_replay_file: usize,
@@ -181,6 +189,7 @@ impl GeisterApp {
                 need_book_refresh: false,
             })),
             stop_flag: Arc::new(AtomicBool::new(false)),
+            custom_ais: load_custom_ais(&base_dir),
             base_dir,
             view: View::Atp,
             workers,
@@ -217,6 +226,11 @@ impl GeisterApp {
             m_a2: "v13".into(),
             m_games: 20,
             m_ms: 50,
+            new_ai_key: String::new(),
+            new_ai_name: String::new(),
+            new_ai_bin: String::new(),
+            new_ai_mode: "star1".into(),
+            new_ai_msg: String::new(),
             replay_files: vec![],
             sel_replay_file: 0,
             replay_games: vec![],
@@ -887,54 +901,71 @@ impl GeisterApp {
         Self::draw_heading(ui, "6. 自訂單挑對戰", Some("任意兩支 AI 交換先後手對戰（不計入 ATP 積分）"));
         Self::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label("AI 1:");
-                egui::ComboBox::from_id_salt("m_a1").selected_text(&self.m_a1).show_ui(ui, |ui| {
-                    for e in ROSTER {
-                        ui.selectable_value(&mut self.m_a1, e.key.to_string(), format!("{} — {}", e.key, e.name));
-                    }
-                });
-                ui.label("AI 2:");
-                egui::ComboBox::from_id_salt("m_a2").selected_text(&self.m_a2).show_ui(ui, |ui| {
-                    for e in ROSTER {
-                        ui.selectable_value(&mut self.m_a2, e.key.to_string(), format!("{} — {}", e.key, e.name));
-                    }
-                });
-                ui.label("局數:");
-                ui.add(egui::DragValue::new(&mut self.m_games).range(1..=500));
-                ui.label("時間(ms):");
-                ui.add(egui::DragValue::new(&mut self.m_ms).range(5..=5000));
-                if ui.add(egui::Button::new(egui::RichText::new("▶ 開打").color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
-                    let bd = self.base_dir.clone();
-                    let (a1, a2, games, ms, workers) = (self.m_a1.clone(), self.m_a2.clone(), self.m_games, self.m_ms, self.workers);
-                    self.start_task(format!("單挑 {} vs {}（{} 局）", a1, a2, games), "對戰", move |st, _sf| {
-                        let (Some((_, e1)), Some((_, e2))) = (find_ai(&a1), find_ai(&a2)) else { return; };
-                        let cmd1 = AiCmd::from_entry(&bd, e1, ms, None, None);
-                        let cmd2 = AiCmd::from_entry(&bd, e2, ms, None, None);
-                        let t0 = Instant::now();
-                        let outcomes = play_series(&cmd1, &cmd2, games, workers, true);
-                        let (w1, w2, d) = count_wld(&outcomes);
-                        let wr1 = if w1 + w2 > 0 { w1 as f64 / (w1 + w2) as f64 * 100.0 } else { 50.0 };
-                        let mut all_replays = vec![format!("=== Geister 對戰棋譜：{} vs {} ({} 場, {}ms/步) ===\n", e1.name, e2.name, games, ms)];
-                        for (gi, o) in outcomes.iter().enumerate() {
-                            let g = gi + 1;
-                            let swap = g % 2 == 0;
-                            let p1_l = if swap { e2.name } else { e1.name };
-                            let p2_l = if swap { e1.name } else { e2.name };
-                            let wl = match o.winner { 0 => "和局", 1 => e1.name, _ => e2.name };
-                            all_replays.push(format!("\n--- Game {}/{} | P1={} vs P2={} | Winner={} ({}, {}步) ---", g, games, p1_l, p2_l, wl, o.reason, o.plies));
-                            all_replays.extend(o.record.iter().cloned());
-                        }
-                        let rpath = bd.join("棋譜紀錄").join(format!("match_{}.txt", timestamp_tag()));
-                        let _ = fs::create_dir_all(bd.join("棋譜紀錄"));
-                        let _ = fs::write(&rpath, all_replays.join("\n") + "\n");
-                        let summary = format!("{} {}W - {} {}W - {}D (勝率 {:.1}%, 耗時 {:.1}s)", e1.key, w1, e2.key, w2, d, wr1, t0.elapsed().as_secs_f64());
-                        let mut s = st.lock().unwrap();
-                        s.push_log(summary.clone());
-                        s.push_event("對戰", format!("{} vs {}", e1.key, e2.key), summary);
-                        let _ = compute_live_opening_book_json(&bd);
-                        s.need_book_refresh = true;
-                    });
+            ui.label("AI 1:");
+            egui::ComboBox::from_id_salt("m_a1").selected_text(&self.m_a1).show_ui(ui, |ui| {
+                for e in ROSTER {
+                    ui.selectable_value(&mut self.m_a1, e.key.to_string(), format!("{} — {}", e.key, e.name));
                 }
+                for c in &self.custom_ais {
+                    ui.selectable_value(&mut self.m_a1, c.key.clone(), format!("{} — {} [本地]", c.key, c.name));
+                }
+            });
+            ui.label("AI 2:");
+            egui::ComboBox::from_id_salt("m_a2").selected_text(&self.m_a2).show_ui(ui, |ui| {
+                for e in ROSTER {
+                    ui.selectable_value(&mut self.m_a2, e.key.to_string(), format!("{} — {}", e.key, e.name));
+                }
+                for c in &self.custom_ais {
+                    ui.selectable_value(&mut self.m_a2, c.key.clone(), format!("{} — {} [本地]", c.key, c.name));
+                }
+            });
+            ui.label("局數:");
+            ui.add(egui::DragValue::new(&mut self.m_games).range(1..=500));
+            ui.label("時間(ms):");
+            ui.add(egui::DragValue::new(&mut self.m_ms).range(5..=5000));
+            if ui.add(egui::Button::new(egui::RichText::new("▶ 開打").color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
+                let bd = self.base_dir.clone();
+                let (a1, a2, games, ms, workers) = (self.m_a1.clone(), self.m_a2.clone(), self.m_games, self.m_ms, self.workers);
+                let customs = self.custom_ais.clone();
+                self.start_task(format!("單挑 {} vs {}（{} 局）", a1, a2, games), "對戰", move |st, _sf| {
+                    let resolve = |k: &str| -> Option<(String, String, AiCmd)> {
+                        if let Some((_, e)) = find_ai(k) {
+                            return Some((e.key.to_string(), e.name.to_string(), AiCmd::from_entry(&bd, e, ms, None, None)));
+                        }
+                        if let Some(c) = customs.iter().find(|c| c.key == k) {
+                            return Some((c.key.clone(), c.name.clone(), c.to_cmd(&bd, ms)));
+                        }
+                        None
+                    };
+                    let (Some((k1, n1, cmd1)), Some((k2, n2, cmd2))) = (resolve(&a1), resolve(&a2)) else {
+                        st.lock().unwrap().push_log("找不到指定的 AI".into());
+                        return;
+                    };
+                    let t0 = Instant::now();
+                    let outcomes = play_series(&cmd1, &cmd2, games, workers, true);
+                    let (w1, w2, d) = count_wld(&outcomes);
+                    let wr1 = if w1 + w2 > 0 { w1 as f64 / (w1 + w2) as f64 * 100.0 } else { 50.0 };
+                    let mut all_replays = vec![format!("=== Geister 對戰棋譜：{} vs {} ({} 場, {}ms/步) ===\n", n1, n2, games, ms)];
+                    for (gi, o) in outcomes.iter().enumerate() {
+                        let g = gi + 1;
+                        let swap = g % 2 == 0;
+                        let p1_l = if swap { &n2 } else { &n1 };
+                        let p2_l = if swap { &n1 } else { &n2 };
+                        let wl = match o.winner { 0 => "和局", 1 => n1.as_str(), _ => n2.as_str() };
+                        all_replays.push(format!("\n--- Game {}/{} | P1={} vs P2={} | Winner={} ({}, {}步) ---", g, games, p1_l, p2_l, wl, o.reason, o.plies));
+                        all_replays.extend(o.record.iter().cloned());
+                    }
+                    let rpath = bd.join("棋譜紀錄").join(format!("match_{}.txt", timestamp_tag()));
+                    let _ = fs::create_dir_all(bd.join("棋譜紀錄"));
+                    let _ = fs::write(&rpath, all_replays.join("\n") + "\n");
+                    let summary = format!("{} {}W - {} {}W - {}D (勝率 {:.1}%, 耗時 {:.1}s)", k1, w1, k2, w2, d, wr1, t0.elapsed().as_secs_f64());
+                    let mut s = st.lock().unwrap();
+                    s.push_log(summary.clone());
+                    s.push_event("對戰", format!("{} vs {}", k1, k2), summary);
+                    let _ = compute_live_opening_book_json(&bd);
+                    s.need_book_refresh = true;
+                });
+            }
             });
         });
         ui.add_space(10.0);
@@ -1118,8 +1149,90 @@ impl GeisterApp {
         });
     }
 
-    fn render_roster(&self, ui: &mut egui::Ui) {
-        Self::draw_heading(ui, "8. AI 陣容一覽", Some("偵測本地已編譯之 C++11 執行檔狀態"));
+    fn render_roster(&mut self, ui: &mut egui::Ui) {
+        Self::draw_heading(ui, "8. AI 陣容一覽", Some("內建 AI 偵測＋自行新增本地 AI（自動儲存至 custom_ais.json，免重編譯）"));
+
+        Self::card(ui, |ui| {
+            ui.label(egui::RichText::new("＋ 新增本地 AI").strong().color(egui::Color32::from_rgb(255, 255, 255)));
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("代號:");
+                ui.add(egui::TextEdit::singleline(&mut self.new_ai_key).hint_text("如 v17").desired_width(75.0));
+                ui.label("名稱:");
+                ui.add(egui::TextEdit::singleline(&mut self.new_ai_name).hint_text("顯示名稱").desired_width(130.0));
+                ui.label("執行檔路徑:");
+                ui.add(egui::TextEdit::singleline(&mut self.new_ai_bin).hint_text("相對 hw2/ 或完整路徑").desired_width(240.0));
+                ui.label("模式:");
+                egui::ComboBox::from_id_salt("new_ai_mode").selected_text(if self.new_ai_mode.is_empty() { "UCT" } else { &self.new_ai_mode }).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.new_ai_mode, "star1".into(), "star1");
+                    ui.selectable_value(&mut self.new_ai_mode, "star2".into(), "star2");
+                    ui.selectable_value(&mut self.new_ai_mode, "star0".into(), "star0");
+                    ui.selectable_value(&mut self.new_ai_mode, "".into(), "UCT (無參數)");
+                });
+                if ui.add(egui::Button::new(egui::RichText::new("加入 AI").color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
+                    let key = self.new_ai_key.trim().to_string();
+                    let bin = self.new_ai_bin.trim().trim_matches('"').trim_matches('\'').to_string();
+                    if key.is_empty() || bin.is_empty() {
+                        self.new_ai_msg = "請填寫「代號」與「執行檔路徑」".into();
+                    } else if ROSTER.iter().any(|e| e.key == key) || self.custom_ais.iter().any(|c| c.key == key) {
+                        self.new_ai_msg = format!("代號「{}」已存在", key);
+                    } else {
+                        let name = if self.new_ai_name.trim().is_empty() { key.clone() } else { self.new_ai_name.trim().to_string() };
+                        let entry = CustomAi { key: key.clone(), name, bin, mode: self.new_ai_mode.clone() };
+                        let ok = entry.exists(&self.base_dir);
+                        self.custom_ais.push(entry);
+                        let _ = save_custom_ais(&self.base_dir, &self.custom_ais);
+                        self.new_ai_msg = if ok {
+                            format!("✓ 已加入「{}」（檔案就緒，可至單挑對戰使用）", key)
+                        } else {
+                            format!("⚠ 已加入「{}」，但找不到該路徑檔案", key)
+                        };
+                        self.new_ai_key.clear();
+                        self.new_ai_name.clear();
+                        self.new_ai_bin.clear();
+                    }
+                }
+            });
+            if !self.new_ai_msg.is_empty() {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(&self.new_ai_msg).small().color(egui::Color32::from_rgb(224, 159, 62)));
+            }
+        });
+        ui.add_space(10.0);
+
+        if !self.custom_ais.is_empty() {
+            let mut remove_idx: Option<usize> = None;
+            Self::card(ui, |ui| {
+                ui.label(egui::RichText::new("自訂本地 AI").strong().color(egui::Color32::from_rgb(255, 255, 255)));
+                ui.add_space(4.0);
+                egui::Grid::new("custom_roster_grid").striped(true).spacing([20.0, 6.0]).show(ui, |ui| {
+                    for h in ["代號", "名稱", "模式", "狀態", "操作"] {
+                        ui.label(egui::RichText::new(h).strong().color(egui::Color32::from_rgb(196, 201, 210)));
+                    }
+                    ui.end_row();
+                    for (i, c) in self.custom_ais.iter().enumerate() {
+                        let ok = c.exists(&self.base_dir);
+                        ui.label(egui::RichText::new(&c.key).strong().color(egui::Color32::from_rgb(255, 255, 255)));
+                        ui.label(egui::RichText::new(&c.name).color(egui::Color32::from_rgb(230, 231, 235)));
+                        ui.label(egui::RichText::new(if c.mode.is_empty() { "UCT" } else { &c.mode }).color(egui::Color32::from_rgb(200, 205, 215)));
+                        ui.colored_label(
+                            if ok { egui::Color32::from_rgb(126, 224, 163) } else { egui::Color32::from_rgb(246, 179, 175) },
+                            if ok { "已就緒" } else { "缺檔" },
+                        );
+                        if ui.small_button("移除").clicked() {
+                            remove_idx = Some(i);
+                        }
+                        ui.end_row();
+                    }
+                });
+            });
+            if let Some(i) = remove_idx {
+                self.custom_ais.remove(i);
+                let _ = save_custom_ais(&self.base_dir, &self.custom_ais);
+            }
+            ui.add_space(10.0);
+        }
+
         Self::card(ui, |ui| {
             egui::Grid::new("roster_grid").striped(true).spacing([22.0, 8.0]).show(ui, |ui| {
                 for h in ["代號", "名稱", "模式", "狀態"] {
