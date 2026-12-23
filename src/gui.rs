@@ -371,9 +371,11 @@ impl GeisterApp {
             if ui.small_button("全部參賽").clicked() {
                 set.clear();
             }
-            ui.label(egui::RichText::new("ATP前").small().color(egui::Color32::from_rgb(184, 190, 201)));
+            let apply_top = ui.small_button("只留主力").clicked();
+            ui.label(egui::RichText::new("保留前").small().color(egui::Color32::from_rgb(184, 190, 201)));
             ui.add(egui::DragValue::new(top_n).range(2..=25));
-            if ui.small_button("名").clicked() {
+            ui.label(egui::RichText::new("名").small().color(egui::Color32::from_rgb(184, 190, 201)));
+            if apply_top {
                 let n = *top_n;
                 let mut keep: Vec<String> = atp_data["rows"]
                     .as_array()
