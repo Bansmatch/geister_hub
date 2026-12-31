@@ -422,3 +422,149 @@ pub fn run_co_evolution_cb(
     logs.push(done);
     save_evo_log(base_dir, &format!("rust_coevolve_{}_{}", spec_a.key, spec_b.key), &logs);
 }
+
+/// 4. Fine-Tune Co-Evolution: alternating coordinate ascent (one param ±step at a time)
+/// against the partner AI, requiring a self-check victory before promoting.
+pub fn run_finetune_co_evolution(
+    base_dir: &Path,
+    spec_a: &EvolvableSpec,
+    spec_b: &EvolvableSpec,
+    rounds: usize,
+    games: usize,
+    time_ms: u32,
+    workers: usize,
+) {
+    let stop = AtomicBool::new(false);
+    let mut cb = |line: String| println!("{}", line);
+    run_finetune_co_evolution_cb(base_dir, spec_a, spec_b, rounds, games, time_ms, workers, &stop, &mut cb);
+}
+
+pub fn run_finetune_co_evolution_cb(
+    base_dir: &Path,
+    spec_a: &EvolvableSpec,
+    spec_b: &EvolvableSpec,
+    rounds: usize,
+    games: usize,
+    time_ms: u32,
+    workers: usize,
+    stop: &AtomicBool,
+    cb: &mut dyn FnMut(String),
+) {
+    let mut wa = load_champion_weights(base_dir, spec_a);
+    let mut wb = load_champion_weights(base_dir, spec_b);
+    let mut up_a = 0usize;
+    let mut up_b = 0usize;
+    let t0 = Instant::now();
+    let mut logs = vec![format!(
+        "=== Rust 微調共同進化（Coordinate Ascent Co-Evo）：{} <-> {} ({} 輪, 每步 {} 局, {}ms/步) ===",
+        spec_a.key, spec_b.key, rounds, games, time_ms
+    )];
+    cb(logs[0].clone());
+
+    let cmd_a = build_evolvable_cmd(base_dir, spec_a, &wa, time_ms);
+    let cmd_b = build_evolvable_cmd(base_dir, spec_b, &wb, time_ms);
+    let (mut ba, mut bb, bd) = count_wld(&play_series(&cmd_a, &cmd_b, games, workers, false));
+    let start_line = format!("[Start] {} {}W - {} {}W - {}D", spec_a.key, ba, spec_b.key, bb, bd);
+    cb(start_line.clone());
+    logs.push(start_line);
+
+    for r in 1..=rounds {
+        if stop.load(Ordering::SeqCst) { break; }
+        let scale = 0.7_f64.powi((r - 1) as i32);
+        let rh = format!("\n--- 第 {}/{} 輪（步幅倍率 {:.2}）---", r, rounds, scale);
+        cb(rh.clone());
+        logs.push(rh);
+
+        for turn in 0..2 {
+            if stop.load(Ordering::SeqCst) { break; }
+            let (me, opp, me_w, opp_w, cur_diff) = if turn == 0 {
+                (spec_a, spec_b, &mut wa, &wb, ba as isize - bb as isize)
+            } else {
+                (spec_b, spec_a, &mut wb, &wa, bb as isize - ba as isize)
+            };
+            let opp_cmd = build_evolvable_cmd(base_dir, opp, opp_w, time_ms);
+            let mut active_diff = cur_diff;
+            let th = format!("  >> {} 微調對戰 {}", me.key, opp.key);
+            cb(th.clone());
+            logs.push(th);
+
+            for i in 0..me.names.len() {
+                if stop.load(Ordering::SeqCst) { break; }
+                let base_val = me_w[i];
+                let step = if me.is_uct && (i == 0 || i >= 9) {
+                    0.15 * scale
+                } else if !me.is_uct && i >= 16 {
+                    0.15 * scale
+                } else {
+                    (base_val * 0.08 * scale).max(2.0)
+                };
+
+                let mut best_cand: Option<(Vec<f64>, f64, usize, usize, usize)> = None;
+                let mut best_diff = active_diff;
+
+                for &dir in &[1.0_f64, -1.0_f64] {
+                    if stop.load(Ordering::SeqCst) { break; }
+                    let mut cand = me_w.clone();
+                    cand[i] = base_val + dir * step;
+                    enforce_constraints(me, &mut cand);
+                    if (cand[i] - base_val).abs() < 1e-6 {
+                        continue;
+                    }
+                    let cand_cmd = build_evolvable_cmd(base_dir, me, &cand, time_ms);
+                    let (wm, wo, dd) = count_wld(&play_series(&cand_cmd, &opp_cmd, games, workers, false));
+                    let diff = wm as isize - wo as isize;
+                    if diff > best_diff {
+                        best_diff = diff;
+                        best_cand = Some((cand, base_val + dir * step, wm, wo, dd));
+                    }
+                }
+
+                if let Some((cand, new_v, wm, wo, dd)) = best_cand {
+                    let cand_cmd = build_evolvable_cmd(base_dir, me, &cand, time_ms);
+                    let cur_cmd = build_evolvable_cmd(base_dir, me, me_w, time_ms);
+                    let (vw1, vw2, vd) = count_wld(&play_series(&cand_cmd, &cur_cmd, 20, workers, false));
+                    if vw1 > vw2 {
+                        *me_w = cand;
+                        active_diff = best_diff;
+                        if turn == 0 {
+                            up_a += 1;
+                            ba = wm;
+                            bb = wo;
+                        } else {
+                            up_b += 1;
+                            bb = wm;
+                            ba = wo;
+                        }
+                        let _ = save_champion_weights(
+                            base_dir,
+                            me,
+                            me_w,
+                            &format!("rust_ftco_{}_{} R{} {}", spec_a.key, spec_b.key, r, me.names[i]),
+                        );
+                        let msg = format!(
+                            "    [UP] {} {:13}: {:.2} -> {:.2} (對{} {}-{}-{}, 自檢 {}-{}-{})",
+                            me.key, me.names[i], base_val, new_v, opp.key, wm, wo, dd, vw1, vw2, vd
+                        );
+                        cb(msg.clone());
+                        logs.push(msg);
+                    } else {
+                        let msg = format!(
+                            "    [--] {} {:13}: {:.2} -> {:.2} 自檢未過 ({}-{}-{})",
+                            me.key, me.names[i], base_val, new_v, vw1, vw2, vd
+                        );
+                        cb(msg.clone());
+                        logs.push(msg);
+                    }
+                }
+            }
+        }
+    }
+
+    let done = format!(
+        "\n完成！耗時 {:.1}s | 升級次數: {}={}, {}={}",
+        t0.elapsed().as_secs_f64(), spec_a.key, up_a, spec_b.key, up_b
+    );
+    cb(done.clone());
+    logs.push(done);
+    save_evo_log(base_dir, &format!("rust_ftco_{}_{}", spec_a.key, spec_b.key), &logs);
+}

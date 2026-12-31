@@ -3,13 +3,14 @@
 use crate::analytics::{compute_analytics_json, compute_live_opening_book_json, run_league_cb, run_swiss_cb};
 use crate::arena::{count_wld, play_series};
 use crate::atp::compute_atp_json;
-use crate::evolve::{run_co_evolution_cb, run_fine_tune_cb, run_self_evolution_cb, timestamp_tag};
+use crate::evolve::{run_co_evolution_cb, run_fine_tune_cb, run_finetune_co_evolution_cb, run_self_evolution_cb, timestamp_tag};
+use crate::nba::{init_nba_from_atp, load_nba_state, run_nba_season_cb, NbaState};
 use crate::replay::{list_replay_files, parse_games_json};
 use crate::roster::{find_ai, find_evolvable, load_custom_ais, save_custom_ais, AiCmd, CustomAi, EVOLVABLES, ROSTER};
 use crate::tournament::run_knockout_cb;
 use eframe::egui;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,13 +24,14 @@ const INIT_POS: [(i32, i32); 8] = [
     (1, 5), (2, 5), (3, 5), (4, 5),
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum View {
     Atp,
     Knockout,
     Evolve,
     Finetune,
     Coevolve,
+    FinetuneCoevolve,
     Match,
     Replay,
     Roster,
@@ -37,24 +39,60 @@ enum View {
     League,
     Analytics,
     Swiss,
+    Nba,
 }
 
-struct SharedState {
+struct TabSlot {
     running: bool,
     task_name: String,
     logs: Vec<String>,
+    stop_flag: Arc<AtomicBool>,
+}
+
+impl Default for TabSlot {
+    fn default() -> Self {
+        Self {
+            running: false,
+            task_name: String::new(),
+            logs: Vec::new(),
+            stop_flag: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+struct SharedState {
+    tabs: HashMap<View, TabSlot>,
+    thread_view: HashMap<thread::ThreadId, View>,
     events: Vec<(String, String, String)>, // (kind, title, detail)
     need_atp_refresh: bool,
     need_book_refresh: bool,
 }
 
 impl SharedState {
-    fn push_log(&mut self, msg: String) {
-        self.logs.push(msg);
-        if self.logs.len() > 800 {
-            let d = self.logs.len() - 800;
-            self.logs.drain(0..d);
+    fn push_log_to(&mut self, view: View, msg: String) {
+        let slot = self.tabs.entry(view).or_default();
+        slot.logs.push(msg);
+        if slot.logs.len() > 800 {
+            let d = slot.logs.len() - 800;
+            slot.logs.drain(0..d);
         }
+    }
+
+    fn push_log(&mut self, msg: String) {
+        let tid = thread::current().id();
+        if let Some(&v) = self.thread_view.get(&tid) {
+            self.push_log_to(v, msg);
+        } else {
+            self.push_log_to(View::Atp, msg);
+        }
+    }
+
+    fn running_count(&self) -> usize {
+        self.tabs.values().filter(|t| t.running).count()
+    }
+
+    fn is_tab_running(&self, v: View) -> bool {
+        self.tabs.get(&v).map(|t| t.running).unwrap_or(false)
     }
 
     fn push_event(&mut self, kind: &str, title: String, detail: String) {
@@ -87,7 +125,6 @@ pub struct GeisterApp {
     base_dir: PathBuf,
     view: View,
     state: Arc<Mutex<SharedState>>,
-    stop_flag: Arc<AtomicBool>,
     workers: usize,
 
     // Event panel filter
@@ -108,17 +145,28 @@ pub struct GeisterApp {
     excl_ko: HashSet<String>,
     excl_lg: HashSet<String>,
     excl_sw: HashSet<String>,
+    nba_reg_games: usize,
+    nba_po_games: usize,
+    nba_ms: u32,
+    nba_repeat: usize,
+    nba_promo_n: usize,
+    nba_state: NbaState,
 
     // Task params
     ko_games: usize,
     ko_ms: u32,
+    ko_repeat: usize,
 
     lg_games: usize,
     lg_ms: u32,
+    lg_ranking_file: String,
+    lg_ranking_meta: String,
+    lg_ranking_rows: Vec<(usize, String, u32, u32, u32, u32, String)>, // (rank, name, pts, w, l, d, wr)
 
     sw_rounds: usize,
     sw_games: usize,
     sw_ms: u32,
+    sw_repeat: usize,
 
     evo_ai: String,
     evo_gens: usize,
@@ -137,6 +185,11 @@ pub struct GeisterApp {
     co_cands: usize,
     co_games: usize,
     co_ms: u32,
+    ftco_a: String,
+    ftco_b: String,
+    ftco_rounds: usize,
+    ftco_games: usize,
+    ftco_ms: u32,
 
     m_a1: String,
     m_a2: String,
@@ -177,20 +230,18 @@ impl GeisterApp {
             live_book_data: Value::Null,
             analytics_data: Value::Null,
             state: Arc::new(Mutex::new(SharedState {
-                running: false,
-                task_name: String::new(),
-                logs: vec!["歡迎使用 Geister Hub 原生桌面版（無須任何本機伺服器或埠號）。".into()],
+                tabs: HashMap::new(),
+                thread_view: HashMap::new(),
                 events: vec![(
                     "系統".into(),
-                    "原生視窗就緒".into(),
+                    "原生視窗就緒（支援各頁獨立背景並行）".into(),
                     format!("工作目錄：{}", base_dir.display()),
                 )],
                 need_atp_refresh: false,
                 need_book_refresh: false,
             })),
-            stop_flag: Arc::new(AtomicBool::new(false)),
             custom_ais: load_custom_ais(&base_dir),
-            base_dir,
+            base_dir: base_dir.clone(),
             view: View::Atp,
             workers,
             ev_filter: "全部".into(),
@@ -199,14 +250,25 @@ impl GeisterApp {
             atp_all: false,
             excl_ko: default_excl.clone(),
             excl_lg: default_excl.clone(),
+            nba_reg_games: 4,
+            nba_po_games: 4,
+            nba_ms: 50,
+            nba_repeat: 1,
+            nba_promo_n: 2,
+            nba_state: load_nba_state(&base_dir),
             excl_sw: default_excl,
             ko_games: 20,
             ko_ms: 50,
+            ko_repeat: 1,
             lg_games: 6,
             lg_ms: 40,
+            lg_ranking_file: String::new(),
+            lg_ranking_meta: String::new(),
+            lg_ranking_rows: Vec::new(),
             sw_rounds: 5,
             sw_games: 20,
             sw_ms: 450,
+            sw_repeat: 1,
             evo_ai: "v15".into(),
             evo_gens: 6,
             evo_cands: 3,
@@ -222,6 +284,11 @@ impl GeisterApp {
             co_cands: 3,
             co_games: 20,
             co_ms: 50,
+            ftco_a: "v10-v4".into(),
+            ftco_b: "v17".into(),
+            ftco_rounds: 2,
+            ftco_games: 20,
+            ftco_ms: 50,
             m_a1: "v15".into(),
             m_a2: "v13".into(),
             m_games: 20,
@@ -240,6 +307,7 @@ impl GeisterApp {
             last_play_tick: Instant::now(),
         };
         app.reload_atp();
+        app.reload_league_ranking();
         app
     }
 
@@ -320,29 +388,41 @@ impl GeisterApp {
         kind: &'static str,
         f: impl FnOnce(Arc<Mutex<SharedState>>, Arc<AtomicBool>) + Send + 'static,
     ) {
-        {
+        let v = self.view;
+        let sf_c = {
             let mut st = self.state.lock().unwrap();
-            if st.running {
-                let msg = format!("⚠ 已有任務執行中：{}", st.task_name);
-                st.push_log(msg);
-                return;
+            {
+                let slot = st.tabs.entry(v).or_default();
+                if slot.running {
+                    let msg = format!("⚠ 本頁已有任務執行中：{}", slot.task_name);
+                    slot.logs.push(msg);
+                    return;
+                }
+                slot.running = true;
+                slot.task_name = task_name.clone();
+                slot.logs.clear();
+                slot.logs.push(format!("▶ 啟動任務：{}", task_name));
+                slot.stop_flag = Arc::new(AtomicBool::new(false));
             }
-            st.running = true;
-            st.task_name = task_name.clone();
-            st.logs.clear();
-            st.push_log(format!("▶ 啟動任務：{}", task_name));
-            st.push_event(kind, task_name.clone(), "已開始執行...".into());
-        }
-        self.stop_flag.store(false, Ordering::SeqCst);
+            st.push_event(kind, task_name.clone(), "已開始執行（本頁獨立背景執行）...".into());
+            Arc::clone(&st.tabs[&v].stop_flag)
+        };
         let st_c = Arc::clone(&self.state);
-        let sf_c = Arc::clone(&self.stop_flag);
         thread::spawn(move || {
+            let tid = thread::current().id();
+            {
+                let mut st = st_c.lock().unwrap();
+                st.thread_view.insert(tid, v);
+            }
             f(Arc::clone(&st_c), sf_c);
             let mut st = st_c.lock().unwrap();
-            st.running = false;
-            let done_name = st.task_name.clone();
-            st.task_name.clear();
-            st.push_log(format!("■ 任務結束：{}", done_name));
+            st.thread_view.remove(&tid);
+            if let Some(slot) = st.tabs.get_mut(&v) {
+                slot.running = false;
+                let done_name = slot.task_name.clone();
+                slot.task_name.clear();
+                slot.logs.push(format!("■ 任務結束：{}", done_name));
+            }
         });
     }
 
@@ -456,9 +536,28 @@ impl GeisterApp {
     }
 
     fn draw_logbox(&self, ui: &mut egui::Ui) {
-        let text = {
+        let v = self.view;
+        let (text, tab_running, tab_task, tab_sf) = {
             let st = self.state.lock().unwrap();
-            st.logs.join("\n")
+            if let Some(slot) = st.tabs.get(&v) {
+                (
+                    if slot.logs.is_empty() {
+                        "本頁尚無輸出，按下上方按鈕即可獨立執行（不干擾其他分頁）。".to_string()
+                    } else {
+                        slot.logs.join("\n")
+                    },
+                    slot.running,
+                    slot.task_name.clone(),
+                    Some(Arc::clone(&slot.stop_flag)),
+                )
+            } else {
+                (
+                    "本頁尚無輸出，按下上方按鈕即可獨立執行（不干擾其他分頁）。".to_string(),
+                    false,
+                    String::new(),
+                    None,
+                )
+            }
         };
         egui::Frame::none()
             .fill(egui::Color32::from_rgb(31, 32, 36))
@@ -467,7 +566,27 @@ impl GeisterApp {
             .inner_margin(egui::Margin::same(12.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(egui::RichText::new("即時輸出").strong().color(egui::Color32::from_rgb(230, 231, 235)));
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("本頁即時輸出").strong().color(egui::Color32::from_rgb(230, 231, 235)));
+                    if tab_running {
+                        ui.colored_label(egui::Color32::from_rgb(224, 159, 62), "●");
+                        ui.label(egui::RichText::new(tab_task).small().color(egui::Color32::from_rgb(253, 186, 116)));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(egui::RichText::new("⏹ 停止本頁").small().color(egui::Color32::from_rgb(246, 179, 175)))
+                                        .fill(egui::Color32::from_rgb(74, 35, 35)),
+                                )
+                                .clicked()
+                            {
+                                if let Some(sf) = tab_sf {
+                                    sf.store(true, Ordering::SeqCst);
+                                    self.state.lock().unwrap().push_log_to(v, "⏹ 已送出本頁停止訊號...".into());
+                                }
+                            }
+                        });
+                    }
+                });
                 ui.add_space(6.0);
                 egui::Frame::none()
                     .fill(egui::Color32::from_rgb(18, 19, 22))
@@ -476,7 +595,7 @@ impl GeisterApp {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         egui::ScrollArea::vertical()
-                            .id_salt("main_log_scroll")
+                            .id_salt(("tab_log_scroll", v as usize))
                             .stick_to_bottom(true)
                             .max_height(280.0)
                             .show(ui, |ui| {
@@ -507,16 +626,21 @@ impl GeisterApp {
 
 impl eframe::App for GeisterApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let (running, task_name, need_atp, need_book) = {
+        let (running_cnt, cur_tab_task, need_atp, need_book, running_tabs) = {
             let mut st = self.state.lock().unwrap();
             let flag = st.need_atp_refresh;
             let bflag = st.need_book_refresh;
             st.need_atp_refresh = false;
             st.need_book_refresh = false;
-            (st.running, st.task_name.clone(), flag, bflag)
+            let cnt = st.running_count();
+            let cur_t = st.tabs.get(&self.view).filter(|t| t.running).map(|t| t.task_name.clone()).unwrap_or_default();
+            let rtabs: HashSet<View> = st.tabs.iter().filter(|(_, s)| s.running).map(|(&k, _)| k).collect();
+            (cnt, cur_t, flag, bflag, rtabs)
         };
+        let running = running_cnt > 0;
         if need_atp {
             self.reload_atp();
+            self.reload_league_ranking();
         }
         if need_book {
             self.reload_book();
@@ -552,16 +676,29 @@ impl eframe::App for GeisterApp {
                     ui.add_space(10.0);
                     let dot_col = if running { egui::Color32::from_rgb(224, 159, 62) } else { egui::Color32::from_rgb(56, 161, 105) };
                     ui.colored_label(dot_col, "●");
-                    ui.label(if running { format!("執行中：{}", task_name) } else { "待命中（原生離線）".into() });
+                    let status_text = if !running {
+                        "待命中（原生離線 · 各頁可獨立並行）".into()
+                    } else if !cur_tab_task.is_empty() {
+                        format!("執行中（共 {} 頁）：{}", running_cnt, cur_tab_task)
+                    } else {
+                        format!("背景執行中（共 {} 頁）", running_cnt)
+                    };
+                    ui.label(status_text);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let stop_btn = ui.add_enabled(
                             running,
-                            egui::Button::new(egui::RichText::new("⏹ 停止任務").color(egui::Color32::from_rgb(246, 179, 175)))
+                            egui::Button::new(egui::RichText::new("⏹ 停止全部").color(egui::Color32::from_rgb(246, 179, 175)))
                                 .fill(egui::Color32::from_rgb(74, 35, 35)),
                         );
                         if stop_btn.clicked() {
-                            self.stop_flag.store(true, Ordering::SeqCst);
-                            self.state.lock().unwrap().push_log("⏹ 已送出停止訊號...".into());
+                            let mut st = self.state.lock().unwrap();
+                            let active_views: Vec<View> = st.tabs.iter().filter(|(_, s)| s.running).map(|(&k, _)| k).collect();
+                            for av in active_views {
+                                if let Some(slot) = st.tabs.get_mut(&av) {
+                                    slot.stop_flag.store(true, Ordering::SeqCst);
+                                    slot.logs.push("⏹ 已送出全部停止訊號...".into());
+                                }
+                            }
                         }
                         if ui.button("開啟棋譜夾").clicked() {
                             let _ = std::process::Command::new("open").arg(self.base_dir.join("棋譜紀錄")).spawn();
@@ -593,13 +730,15 @@ impl eframe::App for GeisterApp {
                     (View::Evolve, "3.  自我進化"),
                     (View::Finetune, "4.  微調進化"),
                     (View::Coevolve, "5.  共同進化"),
-                    (View::Match, "6.  自訂單挑對戰"),
-                    (View::Replay, "7.  棋譜檢視器"),
-                    (View::Roster, "8.  AI 陣容一覽"),
-                    (View::Book, "9.  Alpha-Beta 開局庫"),
-                    (View::League, "10. 巡迴循環聯賽"),
-                    (View::Analytics, "11. 棋譜統計分析"),
-                    (View::Swiss, "12. 瑞士制正式模擬賽"),
+                    (View::FinetuneCoevolve, "6.  微調共同進化"),
+                    (View::Match, "7.  自訂單挑對戰"),
+                    (View::Replay, "8.  棋譜檢視器"),
+                    (View::Roster, "9.  AI 陣容一覽"),
+                    (View::Book, "10. Alpha-Beta 開局庫"),
+                    (View::League, "11. 巡迴循環聯賽"),
+                    (View::Analytics, "12. 棋譜統計分析"),
+                    (View::Swiss, "13. 瑞士制正式模擬賽"),
+                    (View::Nba, "14. NBA 升降級聯賽"),
                 ];
                 for (v, label) in items {
                     let active = self.view == v;
@@ -625,6 +764,13 @@ impl eframe::App for GeisterApp {
                         egui::FontId::proportional(13.0),
                         text_col,
                     );
+                    if running_tabs.contains(&v) {
+                        ui.painter().circle_filled(
+                            egui::pos2(rect.max.x - 14.0, rect.center().y),
+                            4.0,
+                            egui::Color32::from_rgb(224, 159, 62),
+                        );
+                    }
                     if resp.clicked() {
                         self.view = v;
                         match v {
@@ -690,6 +836,7 @@ impl eframe::App for GeisterApp {
                     View::Evolve => self.render_evolve(ui),
                     View::Finetune => self.render_finetune(ui),
                     View::Coevolve => self.render_coevolve(ui),
+                    View::FinetuneCoevolve => self.render_finetune_coevolve(ui),
                     View::Match => self.render_match(ui),
                     View::Replay => self.render_replay(ui),
                     View::Roster => self.render_roster(ui),
@@ -697,6 +844,7 @@ impl eframe::App for GeisterApp {
                     View::League => self.render_league(ui),
                     View::Analytics => self.render_analytics(ui),
                     View::Swiss => self.render_swiss(ui),
+                    View::Nba => self.render_nba(ui),
                 });
             });
     }
@@ -746,6 +894,61 @@ impl GeisterApp {
                 }
             });
         });
+
+        ui.add_space(14.0);
+        ui.columns(2, |cols| {
+            // Left: Equal-window Swiss Breakdown
+            Self::card(&mut cols[0], |ui| {
+                let sw_cnt = self.atp_data["sw_count"].as_u64().unwrap_or(0);
+                ui.label(egui::RichText::new(format!("瑞士輪積分細分（近 {} 場）", sw_cnt)).strong().size(14.0).color(egui::Color32::from_rgb(147, 197, 253)));
+                ui.add_space(6.0);
+                let sw_rows = self.atp_data["sw_rows"].as_array();
+                if sw_rows.map(|a| a.is_empty()).unwrap_or(true) {
+                    ui.label(egui::RichText::new("（無瑞士輪紀錄）").small().color(egui::Color32::from_rgb(156, 163, 175)));
+                } else {
+                    egui::Grid::new("atp_sw_grid").striped(true).spacing([18.0, 6.0]).min_col_width(36.0).show(ui, |ui| {
+                        for h in ["#", "AI", "瑞士積分", "戰績", "勝率"] {
+                            ui.label(egui::RichText::new(h).small().strong().color(egui::Color32::from_rgb(196, 201, 210)));
+                        }
+                        ui.end_row();
+                        for (i, r) in sw_rows.unwrap().iter().enumerate() {
+                            ui.label(egui::RichText::new((i + 1).to_string()).color(egui::Color32::from_rgb(209, 213, 219)));
+                            ui.label(egui::RichText::new(r["key"].as_str().unwrap_or("")).strong().color(egui::Color32::WHITE));
+                            ui.label(egui::RichText::new(r["pts"].as_u64().unwrap_or(0).to_string()).strong().color(egui::Color32::from_rgb(96, 165, 250)));
+                            ui.label(egui::RichText::new(format!("{}-{}-{}", r["w"].as_u64().unwrap_or(0), r["l"].as_u64().unwrap_or(0), r["d"].as_u64().unwrap_or(0))).small().color(egui::Color32::from_rgb(209, 213, 219)));
+                            ui.label(egui::RichText::new(format!("{:.1}%", r["wr"].as_f64().unwrap_or(0.0))).small().color(egui::Color32::from_rgb(184, 190, 201)));
+                            ui.end_row();
+                        }
+                    });
+                }
+            });
+
+            // Right: Equal-window Random Knockout Breakdown
+            Self::card(&mut cols[1], |ui| {
+                let ko_cnt = self.atp_data["ko_count"].as_u64().unwrap_or(0);
+                ui.label(egui::RichText::new(format!("隨機淘汰賽積分細分（近 {} 場）", ko_cnt)).strong().size(14.0).color(egui::Color32::from_rgb(253, 186, 116)));
+                ui.add_space(6.0);
+                let ko_rows = self.atp_data["ko_rows"].as_array();
+                if ko_rows.map(|a| a.is_empty()).unwrap_or(true) {
+                    ui.label(egui::RichText::new("（無淘汰賽紀錄）").small().color(egui::Color32::from_rgb(156, 163, 175)));
+                } else {
+                    egui::Grid::new("atp_ko_grid").striped(true).spacing([18.0, 6.0]).min_col_width(36.0).show(ui, |ui| {
+                        for h in ["#", "AI", "淘汰積分", "冠/亞/四", "勝率"] {
+                            ui.label(egui::RichText::new(h).small().strong().color(egui::Color32::from_rgb(196, 201, 210)));
+                        }
+                        ui.end_row();
+                        for (i, r) in ko_rows.unwrap().iter().enumerate() {
+                            ui.label(egui::RichText::new((i + 1).to_string()).color(egui::Color32::from_rgb(209, 213, 219)));
+                            ui.label(egui::RichText::new(r["key"].as_str().unwrap_or("")).strong().color(egui::Color32::WHITE));
+                            ui.label(egui::RichText::new(r["pts"].as_u64().unwrap_or(0).to_string()).strong().color(egui::Color32::from_rgb(251, 146, 60)));
+                            ui.label(egui::RichText::new(format!("{}/{}/{}", r["titles"].as_u64().unwrap_or(0), r["finals"].as_u64().unwrap_or(0), r["sfs"].as_u64().unwrap_or(0))).small().color(egui::Color32::from_rgb(209, 213, 219)));
+                            ui.label(egui::RichText::new(format!("{:.1}%", r["wr"].as_f64().unwrap_or(0.0))).small().color(egui::Color32::from_rgb(184, 190, 201)));
+                            ui.end_row();
+                        }
+                    });
+                }
+            });
+        });
     }
 
     fn render_ko(&mut self, ui: &mut egui::Ui) {
@@ -758,27 +961,50 @@ impl GeisterApp {
                 ui.add(egui::DragValue::new(&mut self.ko_games).range(2..=200));
                 ui.label("時間(ms):");
                 ui.add(egui::DragValue::new(&mut self.ko_ms).range(5..=5000));
+                ui.label("連跑屆數:");
+                ui.add(egui::DragValue::new(&mut self.ko_repeat).range(1..=50));
                 if ui.add(egui::Button::new(egui::RichText::new("▶ 開始淘汰賽").color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
                     let bd = self.base_dir.clone();
                     let excl = Self::excl_csv(&self.excl_ko);
-                    let (games, ms, workers) = (self.ko_games, self.ko_ms, self.workers);
-                    self.start_task(format!("隨機淘汰賽（{} 局, {}ms）", games, ms), "淘汰賽", move |st, sf| {
-                        let st_l = Arc::clone(&st);
-                        let mut cb = |line: String| {
-                            let mut s = st_l.lock().unwrap();
-                            if line.contains("總冠軍") {
-                                s.push_event("淘汰賽", "淘汰賽冠軍出爐".into(), line.trim().to_string());
+                    let (games, ms, workers, repeat) = (self.ko_games, self.ko_ms, self.workers, self.ko_repeat.max(1));
+                    let title = if repeat > 1 {
+                        format!("隨機淘汰賽 × {} 屆（{} 局, {}ms）", repeat, games, ms)
+                    } else {
+                        format!("隨機淘汰賽（{} 局, {}ms）", games, ms)
+                    };
+                    self.start_task(title, "淘汰賽", move |st, sf| {
+                        for idx in 1..=repeat {
+                            if sf.load(Ordering::SeqCst) { break; }
+                            if repeat > 1 {
+                                let mut s = st.lock().unwrap();
+                                s.push_log(format!("\n========== 第 {}/{} 屆隨機淘汰賽 ==========", idx, repeat));
                             }
-                            s.push_log(line);
-                        };
-                        run_knockout_cb(&bd, &excl, games, ms, workers, false, false, &sf, &mut cb);
-                        if !sf.load(Ordering::SeqCst) {
-                            let _ = compute_atp_json(&bd, 12, false);
-                            let _ = compute_live_opening_book_json(&bd);
+                            let st_l = Arc::clone(&st);
+                            let mut cb = |line: String| {
+                                let mut s = st_l.lock().unwrap();
+                                if line.contains("總冠軍") {
+                                    let tag = if repeat > 1 {
+                                        format!("第 {}/{} 屆冠軍出爐", idx, repeat)
+                                    } else {
+                                        "淘汰賽冠軍出爐".into()
+                                    };
+                                    s.push_event("淘汰賽", tag, line.trim().to_string());
+                                }
+                                s.push_log(line);
+                            };
+                            run_knockout_cb(&bd, &excl, games, ms, workers, false, false, &sf, &mut cb);
+                            if !sf.load(Ordering::SeqCst) {
+                                let _ = compute_atp_json(&bd, 12, false);
+                                let _ = compute_live_opening_book_json(&bd);
+                                let mut s = st.lock().unwrap();
+                                s.need_atp_refresh = true;
+                                s.need_book_refresh = true;
+                                s.push_log("✓ ATP 滾動積分與動態開局庫已自動更新".into());
+                            }
+                        }
+                        if repeat > 1 && !sf.load(Ordering::SeqCst) {
                             let mut s = st.lock().unwrap();
-                            s.need_atp_refresh = true;
-                            s.need_book_refresh = true;
-                            s.push_log("✓ ATP 滾動積分與動態開局庫已自動更新".into());
+                            s.push_log(format!("\n✓ 全部 {} 屆隨機淘汰賽皆已完成！", repeat));
                         }
                     });
                 }
@@ -899,8 +1125,45 @@ impl GeisterApp {
         self.draw_logbox(ui);
     }
 
+    fn render_finetune_coevolve(&mut self, ui: &mut egui::Ui) {
+        Self::draw_heading(ui, "6. 微調共同進化 (Fine-Tune Co-Evo)", Some("兩支 AI 輪流單參數 ±步幅微調對戰對手，自檢通過才升級"));
+        Self::card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("AI A:");
+                Self::draw_evo_combo(ui, "ftco_a_cb", &mut self.ftco_a);
+                ui.label("AI B:");
+                Self::draw_evo_combo(ui, "ftco_b_cb", &mut self.ftco_b);
+                ui.label("輪數:");
+                ui.add(egui::DragValue::new(&mut self.ftco_rounds).range(1..=20));
+                ui.label("局數:");
+                ui.add(egui::DragValue::new(&mut self.ftco_games).range(2..=200));
+                ui.label("時間(ms):");
+                ui.add(egui::DragValue::new(&mut self.ftco_ms).range(5..=5000));
+                if ui.add(egui::Button::new(egui::RichText::new("▶ 啟動微調共同進化").color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
+                    let bd = self.base_dir.clone();
+                    let (ka, kb) = (self.ftco_a.clone(), self.ftco_b.clone());
+                    let (rounds, games, ms, workers) = (self.ftco_rounds, self.ftco_games, self.ftco_ms, self.workers);
+                    self.start_task(format!("微調共同進化 {} ↔ {}", ka, kb), "進化", move |st, sf| {
+                        let (Some(sa), Some(sb)) = (find_evolvable(&ka), find_evolvable(&kb)) else { return; };
+                        let st_l = Arc::clone(&st);
+                        let mut cb = |line: String| {
+                            let mut s = st_l.lock().unwrap();
+                            if line.contains("[UP]") || line.contains("完成") {
+                                s.push_event("進化", format!("{}↔{} 微調共進", sa.key, sb.key), line.trim().to_string());
+                            }
+                            s.push_log(line);
+                        };
+                        run_finetune_co_evolution_cb(&bd, sa, sb, rounds, games, ms, workers, &sf, &mut cb);
+                    });
+                }
+            });
+        });
+        ui.add_space(10.0);
+        self.draw_logbox(ui);
+    }
+
     fn render_match(&mut self, ui: &mut egui::Ui) {
-        Self::draw_heading(ui, "6. 自訂單挑對戰", Some("任意兩支 AI 交換先後手對戰（不計入 ATP 積分）"));
+        Self::draw_heading(ui, "7. 自訂單挑對戰", Some("任意兩支 AI 交換先後手對戰（不計入 ATP 積分）"));
         Self::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
             ui.label("AI 1:");
@@ -976,7 +1239,7 @@ impl GeisterApp {
 
     fn render_replay(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading("7. 視覺化棋譜檢視器");
+            ui.heading("8. 視覺化棋譜檢視器");
             if ui.button("↻ 重整").clicked() {
                 self.reload_replay_list();
             }
@@ -1098,18 +1361,42 @@ impl GeisterApp {
                         } else {
                             egui::Color32::from_rgb(252, 165, 165)
                         };
-                        painter.circle_filled(center, 18.0, fill);
-                        painter.circle_stroke(center, 18.0, egui::Stroke::new(2.0_f32, stroke_col));
+                        // Directional triangle: P1 points UP (▲), P2 points DOWN (▼)
+                        let r = 20.0_f32;
+                        let (pts, text_y_off) = if pi == 0 {
+                            (
+                                vec![
+                                    egui::pos2(center.x, center.y - r),
+                                    egui::pos2(center.x - r * 0.92, center.y + r * 0.78),
+                                    egui::pos2(center.x + r * 0.92, center.y + r * 0.78),
+                                ],
+                                4.5_f32,
+                            )
+                        } else {
+                            (
+                                vec![
+                                    egui::pos2(center.x, center.y + r),
+                                    egui::pos2(center.x - r * 0.92, center.y - r * 0.78),
+                                    egui::pos2(center.x + r * 0.92, center.y - r * 0.78),
+                                ],
+                                -4.5_f32,
+                            )
+                        };
+                        painter.add(egui::Shape::convex_polygon(
+                            pts,
+                            fill,
+                            egui::Stroke::new(2.0_f32, stroke_col),
+                        ));
                         let lbl = if pi == 0 {
                             ((b'A' + i as u8) as char).to_string()
                         } else {
                             P2_LABELS[i].to_string()
                         };
                         painter.text(
-                            center,
+                            egui::pos2(center.x, center.y + text_y_off),
                             egui::Align2::CENTER_CENTER,
                             lbl,
-                            egui::FontId::proportional(14.0),
+                            egui::FontId::proportional(13.0),
                             egui::Color32::WHITE,
                         );
                     }
@@ -1152,7 +1439,7 @@ impl GeisterApp {
     }
 
     fn render_roster(&mut self, ui: &mut egui::Ui) {
-        Self::draw_heading(ui, "8. AI 陣容一覽", Some("內建 AI 偵測＋自行新增本地 AI（自動儲存至 custom_ais.json，免重編譯）"));
+        Self::draw_heading(ui, "9. AI 陣容一覽", Some("內建 AI 偵測＋自行新增本地 AI（自動儲存至 custom_ais.json，免重編譯）"));
 
         Self::card(ui, |ui| {
             ui.label(egui::RichText::new("＋ 新增本地 AI").strong().color(egui::Color32::from_rgb(255, 255, 255)));
@@ -1283,7 +1570,7 @@ impl GeisterApp {
 
     fn render_book(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("9. Alpha-Beta 開局庫").strong().size(18.0).color(egui::Color32::from_rgb(243, 244, 246)));
+            ui.label(egui::RichText::new("10. Alpha-Beta 開局庫").strong().size(18.0).color(egui::Color32::from_rgb(243, 244, 246)));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("↻ 重新載入").clicked() {
                     self.reload_book();
@@ -1353,8 +1640,71 @@ impl GeisterApp {
         });
     }
 
+    fn reload_league_ranking(&mut self) {
+        let rdir = self.base_dir.join("棋譜紀錄");
+        let Ok(rd) = fs::read_dir(&rdir) else { return; };
+        let mut files: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                let n = p.file_name().unwrap_or_default().to_string_lossy();
+                n.starts_with("league_") && n.ends_with(".txt")
+            })
+            .collect();
+        files.sort();
+        let Some(latest) = files.pop() else {
+            self.lg_ranking_file.clear();
+            self.lg_ranking_meta.clear();
+            self.lg_ranking_rows.clear();
+            return;
+        };
+        let fname = latest.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let Ok(txt) = fs::read_to_string(&latest) else { return; };
+        let mut meta = String::new();
+        let mut in_lb = false;
+        let mut rows = Vec::new();
+        for ln in txt.lines() {
+            let s = ln.trim();
+            if meta.is_empty() && s.starts_with("時間:") {
+                meta = s.to_string();
+            }
+            if s.starts_with("--- 總戰績排行榜") {
+                in_lb = true;
+                continue;
+            }
+            if in_lb {
+                if s.is_empty() || s.starts_with("🏆") || s.starts_with("===") {
+                    if !rows.is_empty() {
+                        break;
+                    }
+                    continue;
+                }
+                if let Some((rk_s, rest)) = s.split_once('.') {
+                    if let Ok(rk) = rk_s.trim().parse::<usize>() {
+                        if let Some((name, rec)) = rest.split_once('|') {
+                            let nums: Vec<u32> = rec
+                                .split(['-', '(', ')'])
+                                .filter_map(|t| t.trim().trim_end_matches(['W', 'L', 'D']).parse::<u32>().ok())
+                                .collect();
+                            if nums.len() >= 3 {
+                                let (w, l, d) = (nums[0], nums[1], nums[2]);
+                                let pts = w * 3 + d;
+                                let dec = w + l;
+                                let wr = if dec > 0 { format!("{:.1}%", w as f64 / dec as f64 * 100.0) } else { "0.0%".to_string() };
+                                rows.push((rk, name.trim().to_string(), pts, w, l, d, wr));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.lg_ranking_file = fname;
+        self.lg_ranking_meta = meta;
+        self.lg_ranking_rows = rows;
+    }
+
     fn render_league(&mut self, ui: &mut egui::Ui) {
-        Self::draw_heading(ui, "10. 巡迴循環聯賽", Some("完賽後自動寫入 league_*.txt 並結算 ATP 積分"));
+        Self::draw_heading(ui, "11. 巡迴循環聯賽", Some("完賽後自動寫入 league_*.txt 並結算 ATP 積分"));
         Self::card(ui, |ui| {
             Self::draw_excl_picker(ui, &mut self.excl_lg, &self.atp_data, &mut self.atp_top_n);
             ui.add_space(10.0);
@@ -1387,15 +1737,49 @@ impl GeisterApp {
                         }
                     });
                 }
+                if ui.button("↻ 重新載入排名").clicked() {
+                    self.reload_league_ranking();
+                }
             });
         });
+
         ui.add_space(10.0);
         self.draw_logbox(ui);
+        if !self.lg_ranking_rows.is_empty() {
+            ui.add_space(10.0);
+            Self::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("最新聯賽總戰績排行榜").strong().size(14.0).color(egui::Color32::from_rgb(243, 244, 246)));
+                    ui.label(egui::RichText::new(format!("（{} ｜ {}）", self.lg_ranking_file, self.lg_ranking_meta)).small().color(egui::Color32::from_rgb(184, 190, 201)));
+                });
+                ui.add_space(6.0);
+                egui::Grid::new("lg_rank_grid").striped(true).spacing([20.0, 6.0]).min_col_width(42.0).show(ui, |ui| {
+                    for h in ["#", "AI", "積分(3/1/0)", "勝-敗-和", "扣和勝率"] {
+                        ui.label(egui::RichText::new(h).small().strong().color(egui::Color32::from_rgb(196, 201, 210)));
+                    }
+                    ui.end_row();
+                    for (rk, name, pts, w, l, d, wr) in &self.lg_ranking_rows {
+                        let rk_col = match rk {
+                            1 => egui::Color32::from_rgb(250, 204, 21),
+                            2 => egui::Color32::from_rgb(209, 213, 219),
+                            3 => egui::Color32::from_rgb(251, 146, 60),
+                            _ => egui::Color32::from_rgb(209, 213, 219),
+                        };
+                        ui.label(egui::RichText::new(rk.to_string()).strong().color(rk_col));
+                        ui.label(egui::RichText::new(name).strong().color(egui::Color32::WHITE));
+                        ui.label(egui::RichText::new(pts.to_string()).strong().color(egui::Color32::from_rgb(224, 159, 62)));
+                        ui.label(egui::RichText::new(format!("{}-{}-{}", w, l, d)).color(egui::Color32::from_rgb(230, 231, 235)));
+                        ui.label(egui::RichText::new(wr).strong().color(egui::Color32::from_rgb(96, 165, 250)));
+                        ui.end_row();
+                    }
+                });
+            });
+        }
     }
 
     fn render_analytics(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading("11. 棋譜統計分析");
+            ui.heading("12. 棋譜統計分析");
             if ui.button("↻ 重新分析").clicked() {
                 self.reload_analytics();
             }
@@ -1454,7 +1838,7 @@ impl GeisterApp {
     }
 
     fn render_swiss(&mut self, ui: &mut egui::Ui) {
-        Self::draw_heading(ui, "12. 瑞士制正式模擬賽", Some("4/5 輪、奇數補 random、20 局/輪、45s/局（≈450ms/步）、200 步和局、勝3/和1/敗0，完賽自動結算 ATP"));
+        Self::draw_heading(ui, "13. 瑞士制正式模擬賽", Some("4/5 輪、奇數補 random、20 局/輪、45s/局（≈450ms/步）、200 步和局、勝3/和1/敗0，完賽自動結算 ATP"));
         Self::card(ui, |ui| {
             Self::draw_excl_picker(ui, &mut self.excl_sw, &self.atp_data, &mut self.atp_top_n);
             ui.add_space(10.0);
@@ -1465,32 +1849,181 @@ impl GeisterApp {
                 ui.add(egui::DragValue::new(&mut self.sw_games).range(2..=100));
                 ui.label("每步時間(ms):");
                 ui.add(egui::DragValue::new(&mut self.sw_ms).range(5..=5000));
+                ui.label("連跑屆數:");
+                ui.add(egui::DragValue::new(&mut self.sw_repeat).range(1..=50));
                 if ui.add(egui::Button::new(egui::RichText::new("▶ 開始瑞士制模擬").color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
                     let bd = self.base_dir.clone();
                     let excl = Self::excl_csv(&self.excl_sw);
-                    let (rounds, games, ms, workers) = (self.sw_rounds, self.sw_games, self.sw_ms, self.workers);
-                    self.start_task(format!("瑞士制正式模擬賽（{} 輪 × {} 局, {}ms）", rounds, games, ms), "淘汰賽", move |st, sf| {
-                        let st_l = Arc::clone(&st);
-                        let mut cb = |line: String| {
-                            let mut s = st_l.lock().unwrap();
-                            if line.contains("總冠軍") {
-                                s.push_event("淘汰賽", "瑞士制冠軍出爐".into(), line.trim().to_string());
+                    let (rounds, games, ms, workers, repeat) = (self.sw_rounds, self.sw_games, self.sw_ms, self.workers, self.sw_repeat.max(1));
+                    let title = if repeat > 1 {
+                        format!("瑞士制模擬賽 × {} 屆（{} 輪 × {} 局, {}ms）", repeat, rounds, games, ms)
+                    } else {
+                        format!("瑞士制正式模擬賽（{} 輪 × {} 局, {}ms）", rounds, games, ms)
+                    };
+                    self.start_task(title, "淘汰賽", move |st, sf| {
+                        for idx in 1..=repeat {
+                            if sf.load(Ordering::SeqCst) { break; }
+                            if repeat > 1 {
+                                let mut s = st.lock().unwrap();
+                                s.push_log(format!("\n========== 第 {}/{} 屆瑞士制模擬賽 ==========", idx, repeat));
                             }
-                            s.push_log(line);
-                        };
-                        run_swiss_cb(&bd, &excl, rounds, games, ms, workers, &sf, &mut cb);
-                        if !sf.load(Ordering::SeqCst) {
-                            let _ = compute_atp_json(&bd, 12, false);
-                            let _ = compute_live_opening_book_json(&bd);
+                            let st_l = Arc::clone(&st);
+                            let mut cb = |line: String| {
+                                let mut s = st_l.lock().unwrap();
+                                if line.contains("總冠軍") {
+                                    let tag = if repeat > 1 {
+                                        format!("第 {}/{} 屆瑞士制冠軍", idx, repeat)
+                                    } else {
+                                        "瑞士制冠軍出爐".into()
+                                    };
+                                    s.push_event("淘汰賽", tag, line.trim().to_string());
+                                }
+                                s.push_log(line);
+                            };
+                            run_swiss_cb(&bd, &excl, rounds, games, ms, workers, &sf, &mut cb);
+                            if !sf.load(Ordering::SeqCst) {
+                                let _ = compute_atp_json(&bd, 12, false);
+                                let _ = compute_live_opening_book_json(&bd);
+                                let mut s = st.lock().unwrap();
+                                s.need_atp_refresh = true;
+                                s.need_book_refresh = true;
+                                s.push_log("✓ ATP 滾動積分與動態開局庫已自動更新".into());
+                            }
+                        }
+                        if repeat > 1 && !sf.load(Ordering::SeqCst) {
                             let mut s = st.lock().unwrap();
-                            s.need_atp_refresh = true;
-                            s.need_book_refresh = true;
-                            s.push_log("✓ ATP 滾動積分與動態開局庫已自動更新".into());
+                            s.push_log(format!("\n✓ 全部 {} 屆瑞士制模擬賽皆已完成！", repeat));
                         }
                     });
                 }
             });
         });
+        ui.add_space(10.0);
+        self.draw_logbox(ui);
+    }
+
+    fn render_nba(&mut self, ui: &mut egui::Ui) {
+        Self::draw_heading(
+            ui,
+            "14. NBA 升降級聯賽（完全獨立）",
+            Some("初始分級依 ATP → Div 1 東/西區例行賽＋附加賽＋Bo7 季後賽 → 季末與 Div 2 升降級（不計入 ATP）"),
+        );
+        Self::card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("例行賽局數:");
+                ui.add(egui::DragValue::new(&mut self.nba_reg_games).range(2..=40));
+                ui.label("季後賽每戰局數:");
+                ui.add(egui::DragValue::new(&mut self.nba_po_games).range(2..=40));
+                ui.label("升降隊數:");
+                ui.add(egui::DragValue::new(&mut self.nba_promo_n).range(1..=6));
+                ui.label("時間(ms):");
+                ui.add(egui::DragValue::new(&mut self.nba_ms).range(5..=5000));
+                ui.label("連跑季數:");
+                ui.add(egui::DragValue::new(&mut self.nba_repeat).range(1..=20));
+                if ui.button("↻ 依 ATP 重置 (本盟8/發展16)").clicked() {
+                    self.nba_state = init_nba_from_atp(&self.base_dir, "");
+                    self.reload_atp();
+                }
+                if ui.add(egui::Button::new(egui::RichText::new(format!("▶ 開打第 {} 季", self.nba_state.season)).color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(59, 130, 246))).clicked() {
+                    let bd = self.base_dir.clone();
+                    let excl = String::new();
+                    let (reg_g, po_g, ms, promo_n, workers, repeat) = (
+                        self.nba_reg_games,
+                        self.nba_po_games,
+                        self.nba_ms,
+                        self.nba_promo_n,
+                        self.workers,
+                        self.nba_repeat.max(1),
+                    );
+                    let title = if repeat > 1 {
+                        format!("NBA 升降級聯賽 × {} 季（{}ms）", repeat, ms)
+                    } else {
+                        format!("NBA 升降級聯賽 第 {} 季（{}ms）", self.nba_state.season, ms)
+                    };
+                    self.start_task(title, "淘汰賽", move |st, sf| {
+                        for idx in 1..=repeat {
+                            if sf.load(Ordering::SeqCst) { break; }
+                            if repeat > 1 {
+                                let mut s = st.lock().unwrap();
+                                s.push_log(format!("\n========== 連續賽季 {}/{} ==========", idx, repeat));
+                            }
+                            let st_l = Arc::clone(&st);
+                            let mut cb = |line: String| {
+                                let mut s = st_l.lock().unwrap();
+                                if line.contains("總冠軍：") {
+                                    s.push_event("淘汰賽", "NBA 總冠軍出爐".into(), line.trim().to_string());
+                                }
+                                s.push_log(line);
+                            };
+                            run_nba_season_cb(&bd, &excl, reg_g, po_g, ms, promo_n, workers, &sf, &mut cb);
+                            let mut s = st.lock().unwrap();
+                            s.need_book_refresh = true;
+                        }
+                    });
+                }
+            });
+        });
+
+        // Always keep division display synced when idle
+        if !self.state.lock().unwrap().is_tab_running(View::Nba) {
+            let fresh = load_nba_state(&self.base_dir);
+            if fresh.season != self.nba_state.season || fresh.history.len() != self.nba_state.history.len() {
+                self.nba_state = fresh;
+            }
+        }
+
+        ui.add_space(10.0);
+        ui.columns(2, |cols| {
+            Self::card(&mut cols[0], |ui| {
+                ui.label(egui::RichText::new(format!("Div 1 · NBA 本盟（{} 隊）", self.nba_state.div1.len())).strong().color(egui::Color32::from_rgb(96, 165, 250)));
+                ui.add_space(4.0);
+                if self.nba_state.div1.is_empty() {
+                    ui.label(egui::RichText::new("尚未初始化，請點「依 ATP 重置初始分級」或直接開打").small().color(egui::Color32::from_rgb(156, 163, 175)));
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        for k in &self.nba_state.div1 {
+                            ui.label(egui::RichText::new(format!(" {} ", k)).strong().color(egui::Color32::WHITE).background_color(egui::Color32::from_rgb(31, 51, 82)));
+                        }
+                    });
+                }
+            });
+            Self::card(&mut cols[1], |ui| {
+                ui.label(egui::RichText::new(format!("Div 2 · 發展聯盟（{} 隊）", self.nba_state.div2.len())).strong().color(egui::Color32::from_rgb(253, 186, 116)));
+                ui.add_space(4.0);
+                if self.nba_state.div2.is_empty() {
+                    ui.label(egui::RichText::new("（無隊伍）").small().color(egui::Color32::from_rgb(156, 163, 175)));
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        for k in &self.nba_state.div2 {
+                            ui.label(egui::RichText::new(format!(" {} ", k)).color(egui::Color32::from_rgb(230, 231, 235)).background_color(egui::Color32::from_rgb(47, 50, 57)));
+                        }
+                    });
+                }
+            });
+        });
+
+        if !self.nba_state.history.is_empty() {
+            ui.add_space(10.0);
+            Self::card(ui, |ui| {
+                ui.label(egui::RichText::new("歷屆總冠軍與升降級紀錄（獨立存檔 nba_league_state.json）").strong().color(egui::Color32::from_rgb(243, 244, 246)));
+                ui.add_space(4.0);
+                egui::Grid::new("nba_hist_grid").striped(true).spacing([18.0, 6.0]).show(ui, |ui| {
+                    for h in ["季數", "總冠軍", "亞軍", "⬆ 升級", "⬇ 降級"] {
+                        ui.label(egui::RichText::new(h).small().strong().color(egui::Color32::from_rgb(196, 201, 210)));
+                    }
+                    ui.end_row();
+                    for r in self.nba_state.history.iter().take(12) {
+                        ui.label(format!("S{}", r.season));
+                        ui.label(egui::RichText::new(&r.champion).strong().color(egui::Color32::from_rgb(224, 159, 62)));
+                        ui.label(&r.runner_up);
+                        ui.label(egui::RichText::new(r.promoted.join(", ")).small().color(egui::Color32::from_rgb(74, 222, 128)));
+                        ui.label(egui::RichText::new(r.relegated.join(", ")).small().color(egui::Color32::from_rgb(248, 113, 113)));
+                        ui.end_row();
+                    }
+                });
+            });
+        }
+
         ui.add_space(10.0);
         self.draw_logbox(ui);
     }

@@ -7,6 +7,7 @@ mod arena;
 mod atp;
 mod evolve;
 mod gui;
+mod nba;
 mod replay;
 mod rng;
 mod roster;
@@ -14,7 +15,7 @@ mod tournament;
 mod web;
 
 use arena::{count_wld, play_series};
-use evolve::{run_co_evolution, run_fine_tune, run_self_evolution, timestamp_tag};
+use evolve::{run_co_evolution, run_fine_tune, run_finetune_co_evolution, run_self_evolution, timestamp_tag};
 use roster::{find_ai, find_evolvable, AiCmd, EVOLVABLES, ROSTER};
 use std::collections::HashMap;
 use std::fs;
@@ -309,8 +310,19 @@ fn main() {
             }
         }
         "match" => run_custom_match(&base_dir, workers),
+        "ftcoevolve" => {
+            let a1 = args.get(2).map(|s| s.as_str()).unwrap_or("v10-v4");
+            let a2 = args.get(3).map(|s| s.as_str()).unwrap_or("v17");
+            let rounds = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(2);
+            let games = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(20);
+            let ms = args.get(6).and_then(|s| s.parse().ok()).unwrap_or(50);
+            match (find_evolvable(a1), find_evolvable(a2)) {
+                (Some(sa), Some(sb)) => run_finetune_co_evolution(&base_dir, sa, sb, rounds, games, ms, workers),
+                _ => eprintln!("支援微調共同進化的 AI: {}", EVOLVABLES.iter().map(|e| e.key).collect::<Vec<_>>().join(", ")),
+            }
+        }
         _ => {
-            println!("用法: geister_hub [ko [games] [ms] | atp [-w N|--all] | evolve <ai> [gens] [cands] [games] [ms] | finetune <ai> [rounds] [games] [ms] | coevolve <ai1> <ai2> [rounds] [cands] [games] [ms] | replay | match]");
+            println!("用法: geister_hub [ko [games] [ms] | atp [-w N|--all] | evolve <ai> [gens] [cands] [games] [ms] | finetune <ai> [rounds] [games] [ms] | coevolve <ai1> <ai2> [rounds] [cands] [games] [ms] | ftcoevolve <ai1> <ai2> [rounds] [games] [ms] | replay | match]");
         }
     }
 }

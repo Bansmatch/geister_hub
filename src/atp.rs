@@ -158,6 +158,148 @@ fn compute_atp_internal(base_dir: &Path, window: usize, count_all: bool, print_c
         format!("滾動最近 {} 場（ATP 滾動積分）", files.len())
     };
 
+    let (stats, event_logs) = tally_events(files);
+
+    let all_sw: Vec<PathBuf> = all_files
+        .iter()
+        .filter(|p| p.file_name().unwrap_or_default().to_string_lossy().starts_with("swiss_"))
+        .cloned()
+        .collect();
+    let sw_slice: &[PathBuf] = if count_all || all_sw.len() <= window.max(1) {
+        &all_sw
+    } else {
+        &all_sw[all_sw.len() - window.max(1)..]
+    };
+    let (sw_stats, _) = tally_events(sw_slice);
+
+    let all_ko: Vec<PathBuf> = all_files
+        .iter()
+        .filter(|p| p.file_name().unwrap_or_default().to_string_lossy().starts_with("knockout_"))
+        .cloned()
+        .collect();
+    let ko_slice: &[PathBuf] = if count_all || all_ko.len() <= window.max(1) {
+        &all_ko
+    } else {
+        &all_ko[all_ko.len() - window.max(1)..]
+    };
+    let (ko_stats, _) = tally_events(ko_slice);
+
+    let mut ranked: Vec<(String, Stats)> = stats.into_iter().collect();
+    ranked.sort_by(|a, b| {
+        b.1.pts
+            .cmp(&a.1.pts)
+            .then_with(|| b.1.titles.cmp(&a.1.titles))
+            .then_with(|| b.1.w.cmp(&a.1.w))
+    });
+
+    if print_cli {
+        println!("\n=== Geister AI ATP 積分排行榜（{}）===", mode_label);
+        println!(
+            "{} {} {} {} {} {} {} {}",
+            pad_left("Rank", 4),
+            pad_right("AI", 12),
+            pad_left("積分", 7),
+            pad_left("冠軍", 5),
+            pad_left("亞軍", 5),
+            pad_left("四強", 5),
+            pad_right("總戰績(W-L-D)", 15),
+            pad_left("勝率", 7),
+        );
+        println!("{}", "-".repeat(66));
+    }
+
+    let mut md = vec![
+        "# Geister AI ATP 積分排行榜".to_string(),
+        String::new(),
+        format!("> 模式：{} ｜ 更新時間：`{}` ｜ 計入 `knockout_*.txt`、`league_*.txt`、`swiss_*.txt`", mode_label, timestamp_human()),
+        String::new(),
+        "| Rank | AI | 總積分 | 冠軍 | 亞軍 | 四強 | 總戰績 (W-L-D) | 勝率 | 淘汰賽積分 | 聯賽積分 | 瑞士制積分 |".to_string(),
+        "| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |".to_string(),
+    ];
+    let mut rows_json = Vec::new();
+
+    for (i, (k, st)) in ranked.iter().enumerate() {
+        let dec = st.w + st.l;
+        let wr = if dec > 0 { (st.w as f64 / dec as f64) * 100.0 } else { 0.0 };
+        let wld = format!("{}-{}-{}", st.w, st.l, st.d);
+        if print_cli {
+            println!(
+                "{} {} {} {} {} {} {} {}",
+                pad_left(&(i + 1).to_string(), 4),
+                pad_right(k, 12),
+                pad_left(&st.pts.to_string(), 7),
+                pad_left(&st.titles.to_string(), 5),
+                pad_left(&st.finals.to_string(), 5),
+                pad_left(&st.sfs.to_string(), 5),
+                pad_right(&wld, 15),
+                pad_left(&format!("{:.1}%", wr), 7),
+            );
+        }
+        md.push(format!(
+            "| {} | `{}` | **{}** | {} | {} | {} | {} | {:.1}% | {} | {} | {} |",
+            i + 1, k, st.pts, st.titles, st.finals, st.sfs, wld, wr, st.ko_pts, st.lg_pts, st.sw_pts
+        ));
+        rows_json.push(format!(
+            "{{\"key\":\"{}\",\"pts\":{},\"ko_pts\":{},\"sw_pts\":{},\"lg_pts\":{},\"titles\":{},\"finals\":{},\"sfs\":{},\"w\":{},\"l\":{},\"d\":{},\"wr\":{:.2}}}",
+            crate::web::json_escape(k), st.pts, st.ko_pts, st.sw_pts, st.lg_pts, st.titles, st.finals, st.sfs, st.w, st.l, st.d, wr
+        ));
+    }
+
+    md.push(String::new());
+    md.push("## 計入賽事明細".to_string());
+    md.push(String::new());
+    let mut ev_json = Vec::new();
+    for (fname, kind, summary) in &event_logs {
+        md.push(format!("- `{}`（{}）：{}", fname, kind, summary));
+        ev_json.push(format!(
+            "{{\"file\":\"{}\",\"kind\":\"{}\",\"summary\":\"{}\"}}",
+            crate::web::json_escape(fname),
+            crate::web::json_escape(kind),
+            crate::web::json_escape(&summary.replace('`', ""))
+        ));
+    }
+    md.push(String::new());
+
+    let out_md = base_dir.join("ATP排名榜.md");
+    let _ = fs::write(&out_md, md.join("\n"));
+    if print_cli {
+        println!("\n完整 ATP 排行榜已更新至：{}", out_md.display());
+    }
+    format!(
+        "{{\"mode\":\"{}\",\"rows\":[{}],\"sw_count\":{},\"sw_rows\":[{}],\"ko_count\":{},\"ko_rows\":[{}],\"events\":[{}]}}",
+        crate::web::json_escape(&mode_label),
+        rows_json.join(","),
+        sw_slice.len(),
+        stats_to_json(sw_stats),
+        ko_slice.len(),
+        stats_to_json(ko_stats),
+        ev_json.join(",")
+    )
+}
+
+fn stats_to_json(stats: HashMap<String, Stats>) -> String {
+    let mut ranked: Vec<(String, Stats)> = stats.into_iter().collect();
+    ranked.sort_by(|a, b| {
+        b.1.pts
+            .cmp(&a.1.pts)
+            .then_with(|| b.1.titles.cmp(&a.1.titles))
+            .then_with(|| b.1.w.cmp(&a.1.w))
+    });
+    ranked
+        .iter()
+        .map(|(k, st)| {
+            let dec = st.w + st.l;
+            let wr = if dec > 0 { (st.w as f64 / dec as f64) * 100.0 } else { 0.0 };
+            format!(
+                "{{\"key\":\"{}\",\"pts\":{},\"titles\":{},\"finals\":{},\"sfs\":{},\"w\":{},\"l\":{},\"d\":{},\"wr\":{:.2}}}",
+                crate::web::json_escape(k), st.pts, st.titles, st.finals, st.sfs, st.w, st.l, st.d, wr
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn tally_events(files: &[PathBuf]) -> (HashMap<String, Stats>, Vec<(String, &'static str, String)>) {
     let mut stats: HashMap<String, Stats> = HashMap::new();
     let mut event_logs: Vec<(String, &'static str, String)> = Vec::new();
 
@@ -342,91 +484,5 @@ fn compute_atp_internal(base_dir: &Path, window: usize, count_all: bool, print_c
         }
     }
 
-    let mut ranked: Vec<(String, Stats)> = stats.into_iter().collect();
-    ranked.sort_by(|a, b| {
-        b.1.pts
-            .cmp(&a.1.pts)
-            .then_with(|| b.1.titles.cmp(&a.1.titles))
-            .then_with(|| b.1.w.cmp(&a.1.w))
-    });
-
-    if print_cli {
-        println!("\n=== Geister AI ATP 積分排行榜（{}）===", mode_label);
-        println!(
-            "{} {} {} {} {} {} {} {}",
-            pad_left("Rank", 4),
-            pad_right("AI", 12),
-            pad_left("積分", 7),
-            pad_left("冠軍", 5),
-            pad_left("亞軍", 5),
-            pad_left("四強", 5),
-            pad_right("總戰績(W-L-D)", 15),
-            pad_left("勝率", 7),
-        );
-        println!("{}", "-".repeat(66));
-    }
-
-    let mut md = vec![
-        "# Geister AI ATP 積分排行榜".to_string(),
-        String::new(),
-        format!("> 模式：{} ｜ 更新時間：`{}` ｜ 計入 `knockout_*.txt`、`league_*.txt`、`swiss_*.txt`", mode_label, timestamp_human()),
-        String::new(),
-        "| Rank | AI | 總積分 | 冠軍 | 亞軍 | 四強 | 總戰績 (W-L-D) | 勝率 | 淘汰賽積分 | 聯賽積分 | 瑞士制積分 |".to_string(),
-        "| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |".to_string(),
-    ];
-    let mut rows_json = Vec::new();
-
-    for (i, (k, st)) in ranked.iter().enumerate() {
-        let dec = st.w + st.l;
-        let wr = if dec > 0 { (st.w as f64 / dec as f64) * 100.0 } else { 0.0 };
-        let wld = format!("{}-{}-{}", st.w, st.l, st.d);
-        if print_cli {
-            println!(
-                "{} {} {} {} {} {} {} {}",
-                pad_left(&(i + 1).to_string(), 4),
-                pad_right(k, 12),
-                pad_left(&st.pts.to_string(), 7),
-                pad_left(&st.titles.to_string(), 5),
-                pad_left(&st.finals.to_string(), 5),
-                pad_left(&st.sfs.to_string(), 5),
-                pad_right(&wld, 15),
-                pad_left(&format!("{:.1}%", wr), 7),
-            );
-        }
-        md.push(format!(
-            "| {} | `{}` | **{}** | {} | {} | {} | {} | {:.1}% | {} | {} | {} |",
-            i + 1, k, st.pts, st.titles, st.finals, st.sfs, wld, wr, st.ko_pts, st.lg_pts, st.sw_pts
-        ));
-        rows_json.push(format!(
-            "{{\"key\":\"{}\",\"pts\":{},\"titles\":{},\"finals\":{},\"sfs\":{},\"w\":{},\"l\":{},\"d\":{},\"wr\":{:.2}}}",
-            crate::web::json_escape(k), st.pts, st.titles, st.finals, st.sfs, st.w, st.l, st.d, wr
-        ));
-    }
-
-    md.push(String::new());
-    md.push("## 計入賽事明細".to_string());
-    md.push(String::new());
-    let mut ev_json = Vec::new();
-    for (fname, kind, summary) in &event_logs {
-        md.push(format!("- `{}`（{}）：{}", fname, kind, summary));
-        ev_json.push(format!(
-            "{{\"file\":\"{}\",\"kind\":\"{}\",\"summary\":\"{}\"}}",
-            crate::web::json_escape(fname),
-            crate::web::json_escape(kind),
-            crate::web::json_escape(&summary.replace('`', ""))
-        ));
-    }
-    md.push(String::new());
-
-    let out_md = base_dir.join("ATP排名榜.md");
-    let _ = fs::write(&out_md, md.join("\n"));
-    if print_cli {
-        println!("\n完整 ATP 排行榜已更新至：{}", out_md.display());
-    }
-    format!(
-        "{{\"mode\":\"{}\",\"rows\":[{}],\"events\":[{}]}}",
-        crate::web::json_escape(&mode_label),
-        rows_json.join(","),
-        ev_json.join(",")
-    )
+    (stats, event_logs)
 }

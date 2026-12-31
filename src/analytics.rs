@@ -1,6 +1,6 @@
 //! Native Rust Replay Analytics & Round-Robin League Runner.
 
-use crate::arena::{count_wld, play_series};
+use crate::arena::{count_wld, play_game, play_series, GameOutcome};
 use crate::evolve::{timestamp_human, timestamp_tag};
 use crate::roster::{AiCmd, ROSTER};
 use crate::web::json_escape;
@@ -501,16 +501,55 @@ pub fn run_swiss_cb(
         cb(rh.clone());
         header_logs.push(rh);
 
-        for (i1, i2) in pairs {
-            if stop.load(Ordering::SeqCst) {
-                cb("⏹ 已手動停止瑞士制模擬賽。".into());
-                return;
+        // Flatten all pairings × games in this round into a single shared queue
+        // so all CPU cores stay busy instead of waiting on a single slow game per pairing.
+        let cmds: Vec<(AiCmd, AiCmd)> = pairs
+            .iter()
+            .map(|&(i1, i2)| {
+                (
+                    AiCmd::from_entry(base_dir, &ROSTER[i1], time_ms, None, None),
+                    AiCmd::from_entry(base_dir, &ROSTER[i2], time_ms, None, None),
+                )
+            })
+            .collect();
+        let total_jobs = pairs.len() * games_per_match;
+        let jobs: Vec<(usize, usize, bool)> = (0..pairs.len())
+            .flat_map(|pi| (0..games_per_match).map(move |gi| (pi, gi, gi % 2 == 1)))
+            .collect();
+        let next_idx = std::sync::atomic::AtomicUsize::new(0);
+        let slots: Vec<std::sync::Mutex<Option<GameOutcome>>> =
+            (0..total_jobs).map(|_| std::sync::Mutex::new(None)).collect();
+        let n_threads = workers.max(1).min(total_jobs.max(1));
+
+        std::thread::scope(|scope| {
+            for _ in 0..n_threads {
+                scope.spawn(|| loop {
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let ji = next_idx.fetch_add(1, Ordering::Relaxed);
+                    if ji >= total_jobs {
+                        break;
+                    }
+                    let (pi, _gi, swap) = jobs[ji];
+                    let out = play_game(&cmds[pi].0, &cmds[pi].1, 200, swap, true);
+                    *slots[ji].lock().unwrap() = Some(out);
+                });
             }
+        });
+
+        if stop.load(Ordering::SeqCst) {
+            cb("⏹ 已手動停止瑞士制模擬賽。".into());
+            return;
+        }
+
+        for (pi, &(i1, i2)) in pairs.iter().enumerate() {
             let e1 = &ROSTER[i1];
             let e2 = &ROSTER[i2];
-            let cmd1 = AiCmd::from_entry(base_dir, e1, time_ms, None, None);
-            let cmd2 = AiCmd::from_entry(base_dir, e2, time_ms, None, None);
-            let out = play_series(&cmd1, &cmd2, games_per_match, workers, true);
+            let base_j = pi * games_per_match;
+            let out: Vec<GameOutcome> = (0..games_per_match)
+                .filter_map(|gi| slots[base_j + gi].lock().unwrap().take())
+                .collect();
             let (w1, w2, d) = count_wld(&out);
 
             *pts.entry(i1).or_insert(0) += (w1 * 3 + d) as u32;
